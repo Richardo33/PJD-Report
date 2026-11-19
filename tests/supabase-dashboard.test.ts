@@ -1,0 +1,170 @@
+import { describe, expect, it, vi } from 'vitest';
+import { loadDashboard, toRequest } from '@/lib/supabase/dashboard';
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+describe('integrasi data Supabase', () => {
+  it('memetakan perjalanan dan menghitung total dari item, tanpa menganggap lunas', () => {
+    const request = toRequest(
+      {
+        id: 'trip-1',
+        external_id: 'PJD-001',
+        employee_id: 'employee-1',
+        agenda: 'Kunjungan',
+        destination: 'Bandung',
+        status: 'Disetujui',
+        report_status: 'Menunggu Verifikasi',
+        created_at: '2026-11-18T02:00:00Z',
+        trip_budget_items: [
+          { name: 'Transportasi', amount: 500000 },
+          { name: 'Hotel', amount: 800000 },
+        ],
+        trip_evidence: [],
+      },
+      {
+        id: 'employee-1',
+        name: 'Contoh Pengaju',
+        department: null,
+        position: 'Teknisi',
+        wa_number: '628000000000',
+        role: 'staff',
+        active: true,
+      },
+      [],
+    );
+    expect(request).toMatchObject({
+      amount: 1300000,
+      status: 'Menunggu',
+      stage: 'Verifikasi laporan F-17',
+      department: 'Teknisi',
+      paid: undefined,
+    });
+  });
+  it('menolak pembacaan data bila tidak ada pengguna terautentikasi', async () => {
+    const from = vi.fn();
+    const client = {
+      auth: {
+        getUser: vi
+          .fn()
+          .mockResolvedValue({ data: { user: null }, error: null }),
+      },
+      from,
+    } as unknown as SupabaseClient;
+    await expect(loadDashboard(client)).rejects.toThrow(
+      'Belum masuk ke Supabase',
+    );
+    expect(from).not.toHaveBeenCalled();
+  });
+  it('memuat data dan membuat tautan terbatas untuk foto yang diizinkan', async () => {
+    const people = [
+      {
+        id: 'employee-1',
+        name: 'Contoh Pengaju',
+        department: 'Teknik',
+        position: 'Teknisi',
+        wa_number: '628000000000',
+        role: 'finance',
+        active: true,
+      },
+    ];
+    const trips = [
+      {
+        id: 'trip-1',
+        external_id: 'PJD-001',
+        employee_id: 'employee-1',
+        agenda: 'Kunjungan',
+        destination: 'Bandung',
+        status: 'Disetujui',
+        report_status: null,
+        created_at: '2026-11-18T02:00:00Z',
+        trip_budget_items: [{ name: 'Transportasi', amount: 500000 }],
+        trip_evidence: [
+          { name: 'Bukti', kind: 'foto', storage_path: 'trip-1/bukti.jpg' },
+        ],
+      },
+    ];
+    const signed = vi.fn().mockResolvedValue({
+      data: { signedUrl: 'https://example.test/signed' },
+      error: null,
+    });
+    const client = {
+      auth: {
+        getUser: vi
+          .fn()
+          .mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null }),
+      },
+      from: vi.fn((table: string) => ({
+        select: () =>
+          table === 'profiles'
+            ? {
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { employee_id: 'employee-1' },
+                    error: null,
+                  }),
+                }),
+              }
+            : {
+                order: () => ({
+                  limit: async () => ({
+                    data: table === 'trips' ? trips : [],
+                    error: null,
+                  }),
+                }),
+                limit: async () => ({ data: people, error: null }),
+              },
+      })),
+      storage: { from: () => ({ createSignedUrl: signed }) },
+    } as unknown as SupabaseClient;
+    const result = await loadDashboard(client);
+    expect(result.requests[0].amount).toBe(500000);
+    expect(result.requests[0].evidence).toEqual([
+      { name: 'Bukti', url: 'https://example.test/signed' },
+    ]);
+    expect(signed).toHaveBeenCalledWith('trip-1/bukti.jpg', 3600);
+  });
+  it('membaca skema lama tanpa mengaktifkan pengelolaan karyawan', async () => {
+    const legacyEmployee = {
+      id: 'employee-1',
+      name: 'Finance Uji',
+      department: null,
+      position: 'Finance',
+      wa_number: '628123456789',
+      role: 'finance',
+    };
+    const client = {
+      auth: {
+        getUser: vi
+          .fn()
+          .mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null }),
+      },
+      from: vi.fn((table: string) => ({
+        select: (columns: string) =>
+          table === 'profiles'
+            ? {
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { employee_id: 'employee-1' },
+                    error: null,
+                  }),
+                }),
+              }
+            : table === 'employees'
+              ? {
+                  limit: async () =>
+                    columns.includes('active')
+                      ? { data: null, error: { code: '42703' } }
+                      : { data: [legacyEmployee], error: null },
+                }
+              : {
+                  order: () => ({
+                    limit: async () => ({ data: [], error: null }),
+                  }),
+                },
+      })),
+    } as unknown as SupabaseClient;
+    const result = await loadDashboard(client);
+    expect(result.employeeManagementReady).toBe(false);
+    expect(result.employees).toHaveLength(1);
+    expect(result.user.name).toBe('Finance Uji');
+  });
+});
