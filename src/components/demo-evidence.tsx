@@ -1,25 +1,37 @@
 'use client';
 import Image from 'next/image';
 import { useState } from 'react';
-import { Expand, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Expand, ChevronLeft, ChevronRight, ExternalLink, FileText } from 'lucide-react';
 import { Modal } from './ui';
 import type { EvidenceFile } from '@/types/finance';
 
 export function DemoEvidence({ evidence }: { evidence: EvidenceFile[] }) {
   const [selected, setSelected] = useState<number | null>(null);
+  const previewEvidence = evidence.filter((file) => !file.externalLink);
   return (
     <section className="demo-evidence">
       <h4 className="section-label">
         Bukti pengajuan <span className="inline-count">{evidence.length}</span>
       </h4>
       <p className="muted">
-        Tinjau struk sebelum mengambil keputusan. Klik gambar untuk memperbesar.
+        Tinjau bukti pengajuan. Klik gambar untuk memperbesar atau buka tautan dokumen.
       </p>
       <div className="evidence-gallery">
-        {evidence.map((file, index) => (
+        {evidence.map((file) => file.externalLink ? (
+          <a
+            key={file.url}
+            className="evidence-card"
+            href={file.url}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <span className="evidence-thumbnail evidence-link-preview"><FileText size={32} /></span>
+            <span>{file.name}<ExternalLink size={16} aria-hidden="true" /></span>
+          </a>
+        ) : (
           <button
             key={file.url}
-            onClick={() => setSelected(index)}
+            onClick={() => setSelected(previewEvidence.findIndex((item) => item.url === file.url))}
             className="evidence-card"
             aria-label={`Perbesar ${file.name}`}
           >
@@ -32,10 +44,7 @@ export function DemoEvidence({ evidence }: { evidence: EvidenceFile[] }) {
                 sizes="(max-width:767px) 40vw, 170px"
               />
             </span>
-            <span>
-              {file.name}
-              <Expand size={16} aria-hidden="true" />
-            </span>
+            <span>{file.name}<Expand size={16} aria-hidden="true" /></span>
           </button>
         ))}
       </div>
@@ -48,7 +57,7 @@ export function DemoEvidence({ evidence }: { evidence: EvidenceFile[] }) {
         onOpenChange={(open) => {
           if (!open) setSelected(null);
         }}
-        title={selected !== null ? evidence[selected].name : 'Bukti pengajuan'}
+        title={selected !== null ? previewEvidence[selected].name : 'Bukti pengajuan'}
         description="Periksa tanggal, rincian item, dan total pada bukti sebelum memutuskan pengajuan."
       >
         {selected !== null && (
@@ -58,7 +67,7 @@ export function DemoEvidence({ evidence }: { evidence: EvidenceFile[] }) {
                 className="button button-secondary"
                 onClick={() =>
                   setSelected(
-                    (selected + evidence.length - 1) % evidence.length,
+                    (selected + previewEvidence.length - 1) % previewEvidence.length,
                   )
                 }
                 aria-label="Bukti sebelumnya"
@@ -66,11 +75,11 @@ export function DemoEvidence({ evidence }: { evidence: EvidenceFile[] }) {
                 <ChevronLeft size={18} />
               </button>
               <span>
-                Bukti {selected + 1} dari {evidence.length}
+                Bukti {selected + 1} dari {previewEvidence.length}
               </span>
               <button
                 className="button button-secondary"
-                onClick={() => setSelected((selected + 1) % evidence.length)}
+                onClick={() => setSelected((selected + 1) % previewEvidence.length)}
                 aria-label="Bukti berikutnya"
               >
                 <ChevronRight size={18} />
@@ -78,8 +87,8 @@ export function DemoEvidence({ evidence }: { evidence: EvidenceFile[] }) {
             </div>
             <div className="evidence-full">
               <Image
-                src={evidence[selected].url}
-                alt={evidence[selected].name}
+                src={previewEvidence[selected].url}
+                alt={previewEvidence[selected].name}
                 width={420}
                 height={740}
                 unoptimized

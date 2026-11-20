@@ -96,25 +96,47 @@ export function DetailDialog({
                 <span>
                   Tercatat cair{' '}
                   <strong>
-                    {readOnly
+                    {request.botTrip?.settlement
+                      ? rupiah(request.botTrip.settlement.kasbon)
+                      : readOnly
                       ? 'Belum tersedia'
                       : rupiah(request.disbursed ?? 0)}
                   </strong>
                 </span>
                 <span>
-                  {readOnly ? 'Sisa nominal' : 'Sisa nominal demo'}{' '}
+                  {request.botTrip?.settlement ? 'Selisih realisasi' : readOnly ? 'Sisa nominal' : 'Sisa nominal demo'}{' '}
                   <strong>
-                    {readOnly
+                    {request.botTrip?.settlement
+                      ? rupiah(Math.abs(request.botTrip.settlement.selisih))
+                      : readOnly
                       ? 'Belum tersedia'
                       : rupiah(request.amount - (request.disbursed ?? 0))}
                   </strong>
                 </span>
               </div>
               <p className="muted">
-                {readOnly
+                {request.botTrip?.settlement
+                  ? request.botTrip.settlement.lunas
+                    ? 'Status pelunasan: lunas.'
+                    : request.botTrip.settlement.selisih > 0
+                      ? 'Masih ada kekurangan yang perlu dibayar kantor.'
+                      : request.botTrip.settlement.selisih < 0
+                        ? 'Ada kelebihan kasbon yang perlu dikembalikan.'
+                        : 'Tidak ada selisih kasbon dan realisasi.'
+                  : readOnly
                   ? 'Data kasbon dan pelunasan belum ditampilkan dari Supabase.'
                   : 'Simulasi nominal berdasarkan total contoh. Ketentuan riil mengikuti backend existing.'}
               </p>
+              {request.botTrip?.ledger && request.botTrip.ledger.length > 0 && (
+                <div className="bot-detail-list" aria-label="Riwayat kasbon dan pelunasan">
+                  {request.botTrip.ledger.map((entry, index) => (
+                    <div key={`${entry.kind}-${entry.created_at}-${index}`}>
+                      <span>{entry.kind === 'PENCAIRAN' ? 'Kasbon' : 'Pelunasan'}{entry.note ? ` · ${entry.note}` : ''}</span>
+                      <strong>{rupiah(entry.amount)}</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
               {!action && canDecide(request) && !request.paid && (
                 <div className="payment-buttons">
                   <Button
@@ -222,8 +244,8 @@ export function DetailDialog({
           </h4>
           <div className="line-items">
             {request.items.map((item) => (
-              <div key={item.label}>
-                <span>{item.label}</span>
+              <div key={`${item.label}-${item.amount}`}>
+                <span>{item.label}{item.quantity !== undefined ? ` · ${item.quantity} × ${rupiah(item.unitPrice ?? 0)}` : ''}</span>
                 <strong>{rupiah(item.amount)}</strong>
               </div>
             ))}
@@ -232,7 +254,65 @@ export function DetailDialog({
               <strong>{rupiah(request.amount)}</strong>
             </div>
           </div>
-          <DemoEvidence evidence={request.evidence ?? []} />
+          {request.botReceipt && (
+            <section className="bot-detail-section">
+              <h4 className="section-label">Detail reimburse</h4>
+              <dl className="detail-grid">
+                <div><dt>Tanggal struk</dt><dd>{request.botReceipt.receiptDate || 'Belum tersedia'}</dd></div>
+                <div><dt>Kategori</dt><dd>{request.botReceipt.category || 'Belum tersedia'}</dd></div>
+                <div><dt>Catatan Finance</dt><dd>{request.botReceipt.financeNote || 'Tidak ada catatan'}</dd></div>
+                <div><dt>Diputuskan oleh (WA)</dt><dd>{request.botReceipt.approvedBy || 'Belum diputuskan'}</dd></div>
+                {request.botReceipt.tripId && <div><dt>PJD terkait</dt><dd>{request.botReceipt.tripId}</dd></div>}
+              </dl>
+            </section>
+          )}
+          {request.botTrip && (
+            <section className="bot-detail-section">
+              <h4 className="section-label">Perjalanan & laporan F-17</h4>
+              <dl className="detail-grid">
+                <div><dt>Tanggal perjalanan</dt><dd>{request.botTrip.departDate || '—'} – {request.botTrip.returnDate || '—'}</dd></div>
+                <div><dt>Lama perjalanan</dt><dd>{request.botTrip.days ? `${request.botTrip.days} hari` : 'Belum tersedia'}</dd></div>
+                <div><dt>Pendamping</dt><dd>{request.botTrip.companion || 'Tidak ada'}</dd></div>
+                <div><dt>Status pengajuan F-16</dt><dd>{request.botTrip.tripStatus || 'Belum tersedia'}</dd></div>
+                <div><dt>Status laporan F-17</dt><dd>{request.botTrip.reportStatus || 'Belum ada laporan'}</dd></div>
+                <div><dt>Diakui oleh (WA)</dt><dd>{request.botTrip.acknowledgedBy || 'Belum tersedia'}</dd></div>
+                {request.botTrip.tripStatus === 'Disetujui' && <div><dt>F-16 disetujui oleh</dt><dd>{request.botTrip.approvedBy || 'Nama belum tersedia'}{request.botTrip.approvedAt ? ` · ${request.botTrip.approvedAt}` : ''}</dd></div>}
+                {request.botTrip.tripStatus === 'Ditolak' && <div><dt>F-16 ditolak oleh</dt><dd>{request.botTrip.rejectedBy || 'Nama belum tersedia'}{request.botTrip.rejectedAt ? ` · ${request.botTrip.rejectedAt}` : ''}</dd></div>}
+                {request.botTrip.reportStatus === 'Disetujui' && <div><dt>F-17 disetujui oleh</dt><dd>{request.botTrip.reportApprovedBy || 'Nama belum tersedia'}{request.botTrip.reportApprovedAt ? ` · ${request.botTrip.reportApprovedAt}` : ''}</dd></div>}
+                {request.botTrip.reportStatus === 'Ditolak' && <div><dt>F-17 ditolak oleh</dt><dd>{request.botTrip.reportRejectedBy || 'Nama belum tersedia'}{request.botTrip.reportRejectedAt ? ` · ${request.botTrip.reportRejectedAt}` : ''}</dd></div>}
+              </dl>
+              {request.botTrip.rejectReason && <p className="form-error">Alasan penolakan: {request.botTrip.rejectReason}</p>}
+              {request.botTrip.tripStatus === 'Disetujui' && request.evidence?.some((file) => file.name === 'Form pengajuan F-16') && (
+                <div className="approved-document">
+                  <div>
+                    <strong>Dokumen perjalanan disetujui</strong>
+                    <p className="muted">Form F-16 siap dibuka dan dicetak oleh pengaju.</p>
+                  </div>
+                  <a className="button button-secondary" href={request.evidence.find((file) => file.name === 'Form pengajuan F-16')?.url} target="_blank" rel="noreferrer">Buka / cetak F-16</a>
+                </div>
+              )}
+              {request.botTrip.realizations && request.botTrip.realizations.length > 0 && (
+                <>
+                  <h4 className="section-label">Realisasi biaya</h4>
+                  <div className="bot-detail-list">
+                    {request.botTrip.realizations.map((item, index) => (
+                      <div key={`${item.description}-${index}`}>
+                        <span>{item.description} · {item.category}{item.is_assumption ? ' · Asumsi/manual' : ''}{item.evidence_note ? ` · ${item.evidence_note}` : ''}{item.receipt_id ? ` · Struk ${item.receipt_id}` : ''}</span>
+                        <strong>{rupiah(item.amount)}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+              {request.botTrip.linkedReceipts && request.botTrip.linkedReceipts.length > 0 && <p className="muted">Reimburse terkait: {request.botTrip.linkedReceipts.join(', ')}</p>}
+            </section>
+          )}
+          <DemoEvidence evidence={(request.evidence ?? []).filter((file) =>
+            !(request.kind === 'PJD' && file.name === 'Form pengajuan F-16')
+            && !(request.kind === 'PJD' && file.name === 'Laporan realisasi F-17' && !request.botTrip?.reportStatus)
+            && !(request.kind === 'PJD' && file.name.startsWith('Struk ') && !request.botTrip?.reportStatus)
+            && !(request.kind === 'PJD' && file.name.startsWith('Tagihan ') && !request.botTrip?.reportStatus)
+          )} />
           {action && (
             <div className="confirmation">
               <p>

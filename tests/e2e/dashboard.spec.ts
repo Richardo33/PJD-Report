@@ -8,7 +8,7 @@ async function mockSupabase(
   profileMissing = false,
   rejectSignup = false,
   immediateSignup = false,
-  accountRole = 'staff',
+  accountRole = 'finance',
 ) {
   const employees = [
     {
@@ -179,8 +179,8 @@ async function mockSupabase(
   });
 }
 
-test('staff yang membuka tautan Manajemen Admin diarahkan ke Ringkasan', async ({ page }) => {
-  await mockSupabase(page, false, 'staff', false, false, false, false, 'staff');
+test('Finance yang membuka tautan Manajemen Admin diarahkan ke Ringkasan', async ({ page }) => {
+  await mockSupabase(page, false, 'finance', false, false, false, false, 'finance');
   await page.goto('/#admin');
   await page.getByLabel('Email').fill('uji@example.com');
   await page.getByPlaceholder('Minimal 8 karakter').fill('test-password');

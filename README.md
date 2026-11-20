@@ -1,6 +1,6 @@
 # Indotek Finance — Frontend
 
-Frontend Next.js App Router + TypeScript strict + Tailwind CSS v4 untuk PRD Dashboard Web Reimburse & Perjalanan Dinas Indotek. Implementasi ini khusus UI/UX: tidak ada API, database, autentikasi, atau perubahan bot.
+Frontend Next.js App Router + TypeScript strict + Tailwind CSS v4 untuk dashboard Finance Reimburse & Perjalanan Dinas Indotek. Aplikasi memakai Supabase Auth/database dan dapat menarik mirror read-only dari API bot melalui Supabase Edge Function. Lihat `SUPABASE-SETUP.md` untuk migration, secrets, dan deployment.
 
 ## Menjalankan
 
@@ -10,7 +10,7 @@ npm ci
 npm run dev
 ```
 
-Buka http://localhost:3000. `/` dan `/dashboard` membuka workspace demo; `/login` membuka login demo. Email harus valid dan password minimal delapan karakter untuk validasi UI saja. Jangan gunakan kredensial asli. Tombol **Buka demo tanpa akun** tersedia.
+Buka http://localhost:3000. `/` dan `/dashboard` membuka workspace setelah login; `/login` membuka halaman masuk/daftar. Gunakan akun development yang sudah terdaftar di Supabase.
 
 ```sh
 npm run lint
@@ -29,7 +29,7 @@ Build static berada di `out/`; dapat disajikan oleh static hosting. `npm start` 
 ## Struktur
 
 - `src/app`: halaman dan metadata Server Components, error/loading boundaries.
-- `src/features/dashboard`: workspace dan section UI, tabel, dialog keputusan, login demo.
+- `src/features/dashboard`: workspace dan section UI, tabel, dialog detail, login/registrasi.
 - `src/components/ui.tsx`: Button, Badge, EmptyState, dialog Radix aksesibel.
 - `src/constants`: identitas perusahaan dan konfigurasi navigasi.
 - `src/types`: kontrak data frontend.
@@ -40,20 +40,19 @@ Build static berada di `out/`; dapat disajikan oleh static hosting. `npm start` 
 ## Interaksi
 
 - Navigasi section via hash, sidebar drawer mobile, skip link, modal dengan pengelolaan fokus Radix.
-- KPI/grafik dihitung dari dataset contoh, tabel searchable dengan debounce 250 ms, filter status/periode, sortir nominal, pagination dan empty state.
-- Detail biaya, persetujuan/penolakan reimburse, verifikasi F-17 dengan konfirmasi; alasan wajib untuk penolakan.
-- Aksi Finance dibatasi pada tahap simulasi yang sesuai. Status pembayaran PJD terpisah dari approval.
-- Rekap XLSX dari data demo sesuai periode. Belum menggunakan `recap.py`.
-- Tambah pengguna contoh, pencarian audit, notifikasi dan panduan, logout ke login demo.
-- Data hanya dalam memori React, reset saat reload. Tidak menyimpan token/password di storage dan tidak mengirimkannya ke server.
+- KPI/grafik dihitung dari gabungan baris seeder Supabase dan mirror API bot yang sudah disinkronkan.
+- Detail PJD F-16/F-17 dan reimburse ditampilkan read-only dari Supabase; tindakan approve/reject menunggu API tulis terpisah.
+- Rekap XLSX dibuat dari data yang tersedia di Supabase sesuai periode.
+- Sinkronisasi manual API bot di tab PJD/Reimburse, pencarian audit, notifikasi dan panduan, logout.
+- API key bot disimpan sebagai Supabase Edge Function secret dan tidak dikirim ke browser.
 
 ## Batas integrasi
 
-Semua state, label tahap, dan ID adalah kontrak demo, bukan validasi state machine produksi. Backend harus menyediakan identitas, permission per record/aksi, total, status, bukti, transisi atomik, audit permanen, session cookie aman, CSRF, dan ekspor resmi. Proteksi UI tidak menggantikan otorisasi backend.
+API bot v1 hanya menyediakan baca. Persetujuan dan tindakan Finance belum tersedia dari web. API key bot hanya digunakan pada Edge Function; API bot dan bot SQLite tetap sumber kebenaran sedangkan `bot_api_records` adalah mirror Supabase untuk UI.
 
 Standar Next.js terbaru dari pengguna diterapkan pada frontend. Bot Flask/SQLite existing tetap menjadi rencana backend sesuai PRD. Tidak membuat Node backend, Prisma, atau PostgreSQL. Dashboard operasional diberi `noindex` dan robots disallow; sitemap publik, canonical produksi, dan structured data bisnis tidak dibuat untuk halaman berisi data Finance.
 
-URL `#overview`, `#reimburse`, `#pjd`, `#reports`, `#users`, `#audit` merupakan navigasi demo. Saat integrasi, buat routes dan API adapter sesuai kontrak yang disepakati. Nilai Core Web Vitals p75 membutuhkan pengukuran pengguna nyata; belum diklaim terpenuhi oleh build lokal.
+URL `#overview`, `#reimburse`, `#pjd`, `#reports`, `#users`, `#audit` merupakan navigasi workspace. Nilai Core Web Vitals p75 membutuhkan pengukuran pengguna nyata; belum diklaim terpenuhi oleh build lokal.
 
 ## Hasil verifikasi
 

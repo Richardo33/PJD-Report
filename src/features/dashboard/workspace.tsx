@@ -20,6 +20,7 @@ import { Button, Modal } from '@/components/ui';
 import { currentMonth } from '@/lib/date';
 import { supabase, supabaseConfigured } from '@/lib/supabase/client';
 import { loadDashboard, ProfileAccessError } from '@/lib/supabase/dashboard';
+import { getFunctionErrorMessage } from '@/lib/supabase/function-error';
 import { canDecide, downloadReport, formatBadgeCount, pendingCountForKind } from '@/lib/finance';
 import { Overview } from './overview';
 import { RequestTable } from './request-table';
@@ -67,6 +68,7 @@ export function Workspace({
   const [help, setHelp] = useState(false);
   const [notifications, setNotifications] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [syncingBot, setSyncingBot] = useState(false);
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
@@ -174,6 +176,28 @@ export function Workspace({
     setSidebar(false);
     window.history.replaceState(null, '', `#${id}`);
     document.title = 'PJD-Report';
+  }
+  async function syncBotData() {
+    if (!supabase || syncingBot) return;
+    setSyncingBot(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('bot-data-sync', {
+        body: { month },
+      });
+      if (error || data?.error) {
+        setToast(data?.error ?? (error ? await getFunctionErrorMessage(error) : 'Sinkronisasi gagal.'));
+        setDataVersion((version) => version + 1);
+      } else {
+        setToast(data?.hasMore
+          ? 'Batch tersimpan. Klik Sinkronkan bot lagi untuk melanjutkan data berikutnya.'
+          : 'Data bot berhasil disimpan dan digabungkan dengan data seeder.');
+        setDataVersion((version) => version + 1);
+      }
+    } catch {
+      setToast('API bot belum dapat dihubungi. Periksa URL, API key, dan Edge Function.');
+    } finally {
+      setSyncingBot(false);
+    }
   }
   if (!authReady)
     return (
@@ -388,6 +412,8 @@ export function Workspace({
                     : 'Daftar reimburse'
                 }
                 onSelect={setSelected}
+                onSyncBot={syncBotData}
+                syncingBot={syncingBot}
               />
             ) : (
               <SecondaryViews
@@ -395,7 +421,7 @@ export function Workspace({
                 section={resolvedSection}
                 employees={employees}
                 canManageEmployees={
-                  user?.role === 'finance' && employeeManagementReady
+                  user?.accountRole === 'super_admin' && employeeManagementReady
                 }
                 canDeleteEmployees={
                   user?.accountRole === 'super_admin' && employeeManagementReady

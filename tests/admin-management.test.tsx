@@ -54,7 +54,7 @@ describe('Manajemen admin', () => {
       expect(body).toEqual({ auth_user_id: 'new-user', decision: 'approved' });
       state.requests[0].status = 'approved';
       state.accounts.push({
-        auth_user_id: 'new-user', role: 'staff', active: true,
+        auth_user_id: 'new-user', role: 'finance', active: true,
         created_at: '2026-11-20T01:00:00Z', last_login_at: null,
         display_name: 'Staff Baru', email: 'staff@example.test',
       });
@@ -66,8 +66,8 @@ describe('Manajemen admin', () => {
     await waitFor(() => expect(state.invoke).toHaveBeenCalledWith('admin-registration', {
       body: { auth_user_id: 'new-user', decision: 'approved' },
     }));
-    expect(await screen.findByRole('status')).toHaveTextContent('role staff');
-    fireEvent.click(screen.getByRole('tab', { name: /Daftar Admin/ }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Finance');
+    fireEvent.click(screen.getByRole('tab', { name: /Daftar pengguna/ }));
     expect(await screen.findByText('Admin Utama')).toBeInTheDocument();
   });
 

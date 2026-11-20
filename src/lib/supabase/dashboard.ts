@@ -1,6 +1,7 @@
 import type { FinanceRequest, AuditEntry, UserProfile } from '@/types/finance';
 import type { Employee } from '@/types/finance';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { mapBotRecords, type BotApiRecord } from '@/lib/bot-api';
 
 type EmployeeRow = {
   id: string;
@@ -88,6 +89,7 @@ export function toRequest(
             : 'Menunggu',
     kind: 'PJD',
     stage,
+    source: trip.external_id.startsWith('DEMO-') ? 'seed' : 'supabase',
     paid: undefined,
     items,
     amount,
@@ -107,7 +109,7 @@ export async function loadDashboard(client: SupabaseClient): Promise<Snapshot> {
     throw new Error('Status akun belum dapat diperiksa. Coba lagi sebentar.');
   if (!profile.data?.active) throw new ProfileAccessError();
   const employeeId = profile.data.employee_id;
-  const [accountAccess, initialPeople, trips, logs] = await Promise.all([
+  const [accountAccess, initialPeople, trips, logs, botApiRows] = await Promise.all([
     client
       .from('admin_accounts')
       .select('role,active')
@@ -129,6 +131,10 @@ export async function loadDashboard(client: SupabaseClient): Promise<Snapshot> {
       .select('trip_id,actor_id,action,detail,channel,created_at')
       .order('created_at', { ascending: false })
       .limit(1000),
+    client
+      .from('bot_api_records')
+      .select('entity,external_id,payload')
+      .limit(1000),
   ]);
   const accountSchemaReady = !accountAccess.error || accountAccess.error.code === 'PGRST205';
   if (accountAccess.error && !accountSchemaReady)
@@ -140,31 +146,33 @@ export async function loadDashboard(client: SupabaseClient): Promise<Snapshot> {
         .from('employees')
         .select('id,name,department,position,wa_number,role')
         .limit(1000);
-  if (people.error || trips.error || logs.error)
+  const botApiTableMissing = botApiRows.error?.code === 'PGRST205' || botApiRows.error?.code === '42P01';
+  if (people.error || trips.error || logs.error || (botApiRows.error && !botApiTableMissing))
     throw new Error(
       'Data Supabase tidak dapat dimuat. Periksa skema dan hak akses.',
     );
   if (
     people.data.length === 1000 ||
     trips.data.length === 1000 ||
-    logs.data.length === 1000
+    logs.data.length === 1000 ||
+    botApiRows.data?.length === 1000
   )
     throw new Error(
       'Data mencapai batas 1.000 baris; pagination diperlukan sebelum menampilkan laporan.',
     );
-  const employees = (people.data as EmployeeRow[]).map((employee) => ({
+  const supabaseEmployees = (people.data as EmployeeRow[]).map((employee) => ({
     ...employee,
     active: employeeManagementReady ? employee.active : true,
   }));
   const records = trips.data as TripRow[];
-  const user = employees.find((e) => e.id === employeeId);
+  const user = supabaseEmployees.find((e) => e.id === employeeId);
   // RLS hides the employee row when that employee has been deactivated.
   // All relevant reads succeeded, so a missing self row means access is no longer active.
   if (!user) throw new ProfileAccessError();
   let evidenceUnavailable = false;
   const mapped = await Promise.all(
     records.map(async (trip) => {
-      const employee = employees.find((e) => e.id === trip.employee_id);
+      const employee = supabaseEmployees.find((e) => e.id === trip.employee_id);
       if (!employee)
         throw new Error(
           'Data pengaju tidak tersedia untuk salah satu perjalanan.',
@@ -206,29 +214,39 @@ export async function loadDashboard(client: SupabaseClient): Promise<Snapshot> {
       );
     }),
   );
-  return {
-    employeeManagementReady,
-    evidenceUnavailable,
-    requests: mapped,
-    employees: employees
-      .filter((e) => e.active)
-      .map((e) => ({
-        id: e.id,
-        position: e.position,
-        role: e.role,
-        name: e.name,
-        department: e.department ?? 'Belum ditentukan',
-        whatsapp: e.wa_number,
-      })),
-    audit: logs.data.map((log) => ({
+  const botData = mapBotRecords(
+    botApiTableMissing ? [] : (botApiRows.data ?? []) as BotApiRecord[],
+    supabaseEmployees.filter((employee) => employee.active).map((employee) => ({
+      id: employee.id,
+      name: employee.name,
+      position: employee.position,
+      role: employee.role,
+      department: employee.department ?? 'Belum ditentukan',
+      whatsapp: employee.wa_number,
+      source: 'supabase' as const,
+    })),
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date()),
+  );
+  const requestsById = new Map<string, FinanceRequest>();
+  for (const request of mapped) requestsById.set(request.id, request);
+  for (const request of botData.requests) requestsById.set(request.id, request);
+  const combinedAudit = [
+    ...logs.data.map((log) => ({
       id: `${log.trip_id}-${log.created_at}-${log.action}`,
       requestId: records.find((t) => t.id === log.trip_id)?.external_id ?? '—',
-      actor:
-        employees.find((e) => e.id === log.actor_id)?.name ?? 'Tidak tersedia',
+      actor: supabaseEmployees.find((e) => e.id === log.actor_id)?.name ?? 'Tidak tersedia',
       action: log.action,
       date: log.created_at,
       channel: log.channel,
     })),
+    ...botData.audit,
+  ].toSorted((a, b) => b.date.localeCompare(a.date));
+  return {
+    employeeManagementReady,
+    evidenceUnavailable,
+    requests: [...requestsById.values()].toSorted((a, b) => b.date.localeCompare(a.date)),
+    employees: botData.employees,
+    audit: combinedAudit,
     user: {
       id: user.id,
       name: user.name,
@@ -244,7 +262,7 @@ export async function loadDashboard(client: SupabaseClient): Promise<Snapshot> {
       whatsapp: user.wa_number,
       email: auth.user.email ?? null,
       accountRole: accountSchemaReady && accountAccess.data?.active
-        ? (accountAccess.data.role as 'super_admin' | 'staff')
+        ? (accountAccess.data.role as 'super_admin' | 'finance')
         : null,
     },
   };

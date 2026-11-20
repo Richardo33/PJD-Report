@@ -19,7 +19,7 @@ type AccessRequest = {
 
 type AdminAccount = {
   auth_user_id: string;
-  role: 'super_admin' | 'staff';
+  role: 'super_admin' | 'finance';
   active: boolean;
   created_at: string;
   last_login_at: string | null;
@@ -87,7 +87,7 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
     if (invokeError || data?.error) {
       setError(data?.error ?? 'Keputusan belum berhasil disimpan. Periksa Edge Function dan coba lagi.');
     } else {
-      setNotice(decision === 'approved' ? 'Pendaftaran disetujui. Akun diberi role staff.' : 'Pendaftaran ditolak dan akun Auth dihapus.');
+      setNotice(decision === 'approved' ? 'Pendaftaran disetujui sebagai Finance dan ditambahkan ke master karyawan.' : 'Pendaftaran ditolak dan akun Auth dihapus.');
       await refresh();
     }
     setBusyId(null);
@@ -106,7 +106,7 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
         ? 'Role Super Admin dilindungi dan tidak dapat diubah.'
         : 'Status akun belum dapat diubah.');
     } else {
-      setNotice(active ? 'Akun staff diaktifkan.' : 'Akun staff dinonaktifkan.');
+      setNotice(active ? 'Akun Finance diaktifkan.' : 'Akun Finance dinonaktifkan.');
       await refresh();
     }
     setBusyId(null);
@@ -120,7 +120,7 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
       <div className="panel-heading">
         <div>
           <h2>Kelola akses pengguna</h2>
-          <p>Setujui pendaftaran dan atur akses akun staff.</p>
+          <p>Setujui pendaftaran Finance dan atur akses akun.</p>
         </div>
         <Button onClick={() => void refresh()} disabled={loading}>
           <RefreshCw size={16} /> {loading ? 'Memuat…' : 'Refresh'}
@@ -132,7 +132,7 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
           Permintaan akses {actionableRequests.length > 0 && <span className="inline-count">{formatBadgeCount(actionableRequests.length)}</span>}
         </button>
         <button id="admin-list-tab" role="tab" aria-controls="admin-list-panel" aria-selected={tab === 'admins'} onClick={() => setTab('admins')}>
-          Daftar Admin {admins.length > 0 && <span className="inline-count">{formatBadgeCount(admins.length)}</span>}
+          Daftar pengguna {admins.length > 0 && <span className="inline-count">{formatBadgeCount(admins.length)}</span>}
         </button>
       </div>
 
@@ -179,8 +179,8 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
         <section id="admin-list-panel" role="tabpanel" aria-labelledby="admin-list-tab">
           <div className="admin-section-heading">
             <div>
-              <h3 id="admin-list-heading">Akun terdaftar</h3>
-              <p>{admins.length} akun dengan akses ke dashboard.</p>
+              <h3 id="admin-list-heading">Daftar pengguna aplikasi</h3>
+              <p>{admins.length} akun Finance dan Super Admin.</p>
             </div>
           </div>
           <div className="admin-table-wrap">
@@ -191,9 +191,10 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
                   const request = requestByUser.get(account.auth_user_id);
                   const protectedRole = account.role === 'super_admin';
                   const self = account.auth_user_id === identity;
+                  const roleLabel = protectedRole ? 'Super Admin' : 'Finance';
                   return <tr key={account.auth_user_id}>
                     <td data-label="Akun"><strong>{request?.full_name ?? account.display_name ?? (self ? currentUser?.name ?? 'Akun Super Admin' : 'Admin terdaftar')}</strong><small>{request?.email ?? account.email ?? (self ? currentUser?.email ?? 'Akun Anda' : 'Email tidak tersedia')}</small></td>
-                    <td data-label="Role"><span className={`admin-role ${protectedRole ? 'super' : ''}`}><ShieldCheck size={14} /> {account.role}</span></td>
+                    <td data-label="Role"><span className={`admin-role ${protectedRole ? 'super' : ''}`}><ShieldCheck size={14} /> {roleLabel}</span></td>
                     <td data-label="Status">{protectedRole ? <span className="admin-status protected">Dilindungi</span> : <select aria-label={`Status ${request?.full_name ?? account.auth_user_id}`} value={account.active ? 'active' : 'inactive'} disabled={self || !!busyId} onChange={(event) => void setActive(account.auth_user_id, event.target.value === 'active')}><option value="active">Aktif</option><option value="inactive">Nonaktif</option></select>}</td>
                     <td data-label="Login terakhir">{account.last_login_at ? formatDate(account.last_login_at) : 'Belum pernah'}</td>
                   </tr>;

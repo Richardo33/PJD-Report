@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ArrowUpRight,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import { Badge, Button, EmptyState } from '@/components/ui';
 import { filterRequests, rupiah, shortDate } from '@/lib/finance';
@@ -19,6 +20,8 @@ export function RequestTable({
   onSelect,
   onViewAll,
   compact = false,
+  onSyncBot,
+  syncingBot = false,
 }: {
   requests: FinanceRequest[];
   title?: string;
@@ -26,6 +29,8 @@ export function RequestTable({
   onSelect: (r: FinanceRequest) => void;
   onViewAll?: () => void;
   compact?: boolean;
+  onSyncBot?: () => void;
+  syncingBot?: boolean;
 }) {
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -85,6 +90,12 @@ export function RequestTable({
           )}
         </label>
         <div className="filter-controls">
+          {onSyncBot && (
+            <Button onClick={onSyncBot} disabled={syncingBot}>
+              <RefreshCw size={15} className={syncingBot ? 'spin' : undefined} />
+              {syncingBot ? 'Menyinkronkan…' : 'Sinkronkan bot'}
+            </Button>
+          )}
           <select
             aria-label="Filter status"
             value={status}
@@ -162,7 +173,9 @@ export function RequestTable({
                   >
                     {r.id}
                   </button>
-                  <span className="cell-secondary">{r.kind}</span>
+                  <span className="cell-secondary">
+                    {r.kind}{r.source === 'bot' ? ' · Bot' : r.source === 'seed' ? ' · Seeder' : ''}
+                  </span>
                 </td>
                 <td>
                   <div className="person">

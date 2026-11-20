@@ -6,7 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const db = new PGlite();
 const financeAuth = '10000000-0000-4000-8000-000000000001';
 const staffAuth = '10000000-0000-4000-8000-000000000002';
+const legacyFinanceAuth = '10000000-0000-4000-8000-000000000008';
+const botFinanceOnlyAuth = '10000000-0000-4000-8000-000000000009';
 const staffId = '20000000-0000-4000-8000-000000000002';
+const legacyFinanceEmployee = '20000000-0000-4000-8000-000000000008';
+const botFinanceOnlyEmployee = '20000000-0000-4000-8000-000000000009';
 async function useIdentity(id: string) {
   await db.exec('reset role');
   await db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);
@@ -26,7 +30,17 @@ beforeAll(async () => {
     '202611200002_registration_profile_edit.sql',
     '202611200003_unique_registration_and_employee_admin.sql',
     '202611200004_registration_duplicate_check.sql',
+    '202611200005_finance_account_access.sql',
   ]) {
+    if (file === '202611200005_finance_account_access.sql') {
+      await db.exec(`insert into auth.users(id,email) values ('${legacyFinanceAuth}','legacy@example.test');
+        insert into public.employees(id,wa_number,name,position,role)
+        values ('${legacyFinanceEmployee}','628100000008','Finance Lama','Finance','staff');
+        insert into public.profiles(auth_user_id,employee_id)
+        values ('${legacyFinanceAuth}','${legacyFinanceEmployee}');
+        insert into public.admin_accounts(auth_user_id,role,display_name,email)
+        values ('${legacyFinanceAuth}','staff','Finance Lama','legacy@example.test');`);
+    }
     const sql = (await readFile(`supabase/migrations/${file}`, 'utf8')).replace(
       /^\uFEFF/,
       '',
@@ -40,21 +54,27 @@ beforeAll(async () => {
     insert into public.profiles(auth_user_id, employee_id) values
     ('${financeAuth}','20000000-0000-4000-8000-000000000001'), ('${staffAuth}','${staffId}');
     insert into public.trips(external_id,employee_id,destination,agenda,depart_date,return_date,status)
-    values ('TEST-HISTORY','${staffId}','Bandung','Tugas','2026-11-01','2026-11-02','Disetujui');`);
+    values ('TEST-HISTORY','${staffId}','Bandung','Tugas','2026-11-01','2026-11-02','Disetujui'),
+      ('TEST-FINANCE','20000000-0000-4000-8000-000000000001','Jakarta','Finance','2026-11-03','2026-11-04','Disetujui');`);
   await db.exec(`insert into public.admin_accounts(auth_user_id,role,display_name,email) values ('${financeAuth}','super_admin','Finance Uji','finance@example.test');
-    insert into public.admin_accounts(auth_user_id,role,display_name,email) values ('${staffAuth}','staff','Staf Uji','staff@example.test');
+    insert into public.admin_accounts(auth_user_id,role,display_name,email) values ('${staffAuth}','finance','Staf Uji','staff@example.test');
     insert into public.registration_requests(auth_user_id,email,full_name,wa_number,position,status)
       values ('${staffAuth}','staff@example.test','Staf Uji','628100000002','','approved');
     insert into auth.users(id,email,raw_user_meta_data) values
       ('10000000-0000-4000-8000-000000000003','candidate@example.test',
        '{"pjd_registration":"true","full_name":"Kandidat","wa_number":"628100000003"}');`);
+  await db.exec(`insert into auth.users(id,email) values ('${botFinanceOnlyAuth}','bot-finance@example.test');
+    insert into public.employees(id,wa_number,name,position,role)
+      values ('${botFinanceOnlyEmployee}','628100000009','Finance Bot Saja','Finance','finance');
+    insert into public.profiles(auth_user_id,employee_id)
+      values ('${botFinanceOnlyAuth}','${botFinanceOnlyEmployee}');`);
 }, 30000);
 afterAll(async () => {
   await db.close();
 });
 
 describe('aturan database pengelolaan karyawan', () => {
-  it('menolak penambahan dan penonaktifan oleh staf aktif', async () => {
+  it('hanya mengizinkan Super Admin menambah dan menonaktifkan karyawan master bot', async () => {
     await useIdentity(staffAuth);
     await expect(
       db.exec(
@@ -66,7 +86,7 @@ describe('aturan database pengelolaan karyawan', () => {
     ).rejects.toMatchObject({ code: '42501' });
     await db.exec('reset role');
   });
-  it('mengizinkan Finance menambah dan menonaktifkan staff dengan audit, menjaga riwayat', async () => {
+  it('mengizinkan Super Admin menambah dan menonaktifkan karyawan dengan audit, menjaga riwayat', async () => {
     await useIdentity(financeAuth);
     const created = await db.query<{ id: string }>(
       "select public.register_employee('Naruto Uzumaki', '6281234567890', 'Teknisi', 'Operasional') as id",
@@ -107,7 +127,9 @@ describe('aturan database pengelolaan karyawan', () => {
     ]);
     expect(history.rows[0].external_id).toBe('TEST-HISTORY');
   });
-  it('menolak akses staff yang telah nonaktif, termasuk menambah atau menghapus', async () => {
+  it('mencabut akses Finance yang dinonaktifkan Super Admin', async () => {
+    await useIdentity(financeAuth);
+    await db.query('select public.set_admin_account_active($1, false)', [staffAuth]);
     await useIdentity(staffAuth);
     await expect(
       db.exec(
@@ -124,7 +146,22 @@ describe('aturan database pengelolaan karyawan', () => {
 });
 
 describe('persetujuan pendaftaran admin', () => {
+  it('memigrasikan akun aplikasi staff lama ke role Finance', async () => {
+    const result = await db.query<{ role: string }>(
+      'select role::text from public.admin_accounts where auth_user_id=$1',
+      [legacyFinanceAuth],
+    );
+    expect(result.rows[0].role).toBe('finance');
+    const employee = await db.query<{ role: string }>(
+      'select role from public.employees where id=$1',
+      [legacyFinanceEmployee],
+    );
+    expect(employee.rows[0].role).toBe('finance');
+  });
+
   it('membatasi daftar akun dan permintaan admin melalui RLS untuk staff', async () => {
+    await useIdentity(financeAuth);
+    await db.query('select public.set_admin_account_active($1, true)', [staffAuth]);
     await useIdentity(staffAuth);
     const accounts = await db.query<{ auth_user_id: string }>(
       'select auth_user_id from public.admin_accounts order by auth_user_id',
@@ -132,8 +169,33 @@ describe('persetujuan pendaftaran admin', () => {
     const requests = await db.query<{ auth_user_id: string }>(
       'select auth_user_id from public.registration_requests order by auth_user_id',
     );
+    const trips = await db.query<{ external_id: string }>(
+      'select external_id from public.trips order by external_id',
+    );
+    const employees = await db.query<{ id: string }>(
+      'select id from public.employees order by id',
+    );
     expect(accounts.rows.map((row) => row.auth_user_id)).toEqual([staffAuth]);
     expect(requests.rows.map((row) => row.auth_user_id)).toEqual([staffAuth]);
+    expect(trips.rows.map((row) => row.external_id)).toEqual(['TEST-FINANCE', 'TEST-HISTORY']);
+    expect(employees.rows.map((row) => row.id)).toEqual(expect.arrayContaining([
+      '20000000-0000-4000-8000-000000000001',
+      staffId,
+    ]));
+    expect(employees.rows.length).toBeGreaterThanOrEqual(2);
+    await db.exec('reset role');
+  });
+
+  it('tidak memberi akses global berdasarkan role Finance operasional karyawan saja', async () => {
+    await useIdentity(botFinanceOnlyAuth);
+    const trips = await db.query<{ external_id: string }>(
+      'select external_id from public.trips',
+    );
+    const employees = await db.query<{ id: string }>(
+      'select id from public.employees',
+    );
+    expect(trips.rows).toHaveLength(0);
+    expect(employees.rows.map((row) => row.id)).toEqual([botFinanceOnlyEmployee]);
     await db.exec('reset role');
   });
 
@@ -187,7 +249,7 @@ describe('persetujuan pendaftaran admin', () => {
     await db.exec('reset role');
   });
 
-  it('approval membuat employee dan profile baru dengan account_role staff, tanpa mengubah role operasional', async () => {
+  it('approval membuat akun Finance dan identitas karyawan Finance untuk master bot', async () => {
     await useIdentity(financeAuth);
     const result = await db.query<{ employee_id: string }>(
       "select public.resolve_registration('10000000-0000-4000-8000-000000000003','approved') as employee_id",
@@ -200,8 +262,8 @@ describe('persetujuan pendaftaran admin', () => {
     const employee = await db.query<{ role: string; name: string; wa_number: string }>(
       'select role, name, wa_number from public.employees where id=$1', [employeeId],
     );
-    expect(account.rows[0]).toEqual({ role: 'staff', active: true });
-    expect(employee.rows[0]).toEqual({ role: 'staff', name: 'Kandidat', wa_number: '628100000003' });
+    expect(account.rows[0]).toEqual({ role: 'finance', active: true });
+    expect(employee.rows[0]).toEqual({ role: 'finance', name: 'Kandidat', wa_number: '628100000003' });
     const blankDetails = await db.query<{ position: string; department: string | null }>(
       'select position, department from public.employees where id=$1', [employeeId],
     );

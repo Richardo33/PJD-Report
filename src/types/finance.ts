@@ -11,7 +11,40 @@ export interface EvidenceFile {
   name: string;
   url: string;
   illustration?: boolean;
+  externalLink?: boolean;
 }
+export type BotReceiptDetails = {
+  receiptDate?: string | null;
+  vendor?: string | null;
+  category?: string | null;
+  purpose?: string | null;
+  financeNote?: string | null;
+  approvedBy?: string | null;
+  tripId?: string | null;
+};
+export type BotTripDetails = {
+  tripStatus?: string | null;
+  departDate?: string | null;
+  returnDate?: string | null;
+  days?: number | null;
+  companion?: string | null;
+  reportStatus?: string | null;
+  rejectReason?: string | null;
+  acknowledgedBy?: string | null;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  rejectedBy?: string | null;
+  rejectedAt?: string | null;
+  reportApprovedBy?: string | null;
+  reportApprovedAt?: string | null;
+  reportRejectedBy?: string | null;
+  reportRejectedAt?: string | null;
+  ledger?: { kind: string; amount: number; note?: string | null; recorded_by?: string | null; created_at?: string | null }[];
+  realizations?: { description: string; category: string; amount: number; evidence_type: string; evidence_note?: string | null; is_assumption: boolean; receipt_id?: string | null }[];
+  settlement?: { kasbon: number; realisasi: number; selisih: number; pelunasan: number; lunas: boolean } | null;
+  linkedReceipts?: string[];
+  receiptEvidence?: EvidenceFile[];
+};
 export interface FinanceRequest {
   id: string;
   name: string;
@@ -25,8 +58,11 @@ export interface FinanceRequest {
   stage: string;
   paid?: boolean;
   disbursed?: number;
-  items: { label: string; amount: number }[];
+  items: { label: string; amount: number; quantity?: number; unitPrice?: number }[];
   evidence?: EvidenceFile[];
+  source?: 'seed' | 'supabase' | 'bot';
+  botReceipt?: BotReceiptDetails;
+  botTrip?: BotTripDetails;
 }
 export interface AuditEntry {
   id: string;
@@ -44,6 +80,7 @@ export interface Employee {
   name: string;
   department: string;
   whatsapp: string;
+  source?: 'supabase' | 'bot';
 }
 
 export interface UserProfile {
@@ -55,5 +92,5 @@ export interface UserProfile {
   department: string | null;
   whatsapp: string;
   email: string | null;
-  accountRole?: 'super_admin' | 'staff' | null;
+  accountRole?: 'super_admin' | 'finance' | null;
 }

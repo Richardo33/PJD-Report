@@ -85,7 +85,7 @@ describe('integrasi data Supabase', () => {
       loadDashboard(makeClient(null, { message: 'network unavailable' })),
     ).rejects.toThrow('Status akun belum dapat diperiksa');
   });
-  it('memuat data dan membuat tautan terbatas untuk foto yang diizinkan', async () => {
+  it('menggabungkan data bot dengan seeder dan membuat tautan terbatas untuk foto Supabase', async () => {
     const people = [
       {
         id: 'employee-1',
@@ -113,6 +113,14 @@ describe('integrasi data Supabase', () => {
         ],
       },
     ];
+    const botRows = [
+      { entity: 'user', external_id: '628000000000', payload: { wa_number: '628000000000', name: 'Nama dari Bot', position: 'Teknisi', role: 'staff' } },
+      { entity: 'trip', external_id: 'PJD-2026-11-0042', payload: {
+        id: 'PJD-2026-11-0042', wa_number: '628000000000', name: 'Nama berbeda', agenda: 'Audit cabang', destination: 'Jakarta',
+        depart_date: '2026-11-20', return_date: '2026-11-21', status: 'Disetujui', report_status: 'Menunggu Verifikasi',
+        total_budget: 750000, items: [{ name: 'Transportasi', amount: 750000 }], ledger: [], realizations: [],
+      } },
+    ];
     const signed = vi.fn().mockResolvedValue({
       data: { signedUrl: 'https://example.test/signed' },
       error: null,
@@ -136,6 +144,8 @@ describe('integrasi data Supabase', () => {
               }
             : table === 'admin_accounts'
               ? { eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: 'PGRST205' } }) }) }
+              : table === 'bot_api_records'
+              ? { limit: async () => ({ data: botRows, error: null }) }
               : {
                 order: () => ({
                   limit: async () => ({
@@ -149,8 +159,15 @@ describe('integrasi data Supabase', () => {
       storage: { from: () => ({ createSignedUrl: signed }) },
     } as unknown as SupabaseClient;
     const result = await loadDashboard(client);
-    expect(result.requests[0].amount).toBe(500000);
-    expect(result.requests[0].evidence).toEqual([
+    expect(result.requests.find((request) => request.id === 'PJD-001')?.amount).toBe(500000);
+    expect(result.requests).toHaveLength(2);
+    expect(result.requests.find((request) => request.id === 'PJD-2026-11-0042')).toMatchObject({
+      name: 'Nama dari Bot',
+      amount: 750000,
+      stage: 'Verifikasi laporan F-17',
+      source: 'bot',
+    });
+    expect(result.requests.find((request) => request.id === 'PJD-001')?.evidence).toEqual([
       { name: 'Bukti', url: 'https://example.test/signed' },
     ]);
     expect(signed).toHaveBeenCalledWith('trip-1/bukti.jpg', 3600);
@@ -192,6 +209,8 @@ describe('integrasi data Supabase', () => {
                       ? { data: null, error: { code: '42703' } }
                       : { data: [legacyEmployee], error: null },
                 }
+              : table === 'bot_api_records'
+              ? { limit: async () => ({ data: null, error: { code: 'PGRST205' } }) }
               : {
                   order: () => ({
                     limit: async () => ({ data: [], error: null }),

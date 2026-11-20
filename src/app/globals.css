@@ -2395,6 +2395,50 @@ body {
 .main-content {
   min-width: 0;
 }
+.evidence-link-preview {
+  display: grid;
+  place-items: center;
+  color: #52749c;
+}
+.bot-detail-section {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 1px;
+}
+.approved-document {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 12px 0 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-muted, #f7f9fc);
+}
+.approved-document p { margin: 4px 0 0; }
+@media (max-width: 560px) {
+  .approved-document { align-items: stretch; flex-direction: column; }
+  .approved-document .button { justify-content: center; }
+}
+.bot-detail-list {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  margin: 10px 0 16px;
+}
+.bot-detail-list > div {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.bot-detail-list > div:last-child { border-bottom: 0; }
+.bot-detail-list > div > span { min-width: 0; overflow-wrap: anywhere; }
+.bot-detail-list strong { flex: 0 0 auto; }
 .dialog-content {
   max-width: calc(100vw - 32px);
 }

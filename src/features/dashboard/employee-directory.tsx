@@ -59,12 +59,12 @@ export function EmployeeDirectory({
         setError(
           failure.code === '23505'
             ? 'Nomor WhatsApp sudah terdaftar, termasuk karyawan nonaktif.'
-            : 'Karyawan belum dapat ditambahkan. Periksa akses Finance dan migration database.',
+            : 'Karyawan belum dapat ditambahkan. Periksa akses Super Admin dan migration database.',
         );
         return;
       }
       setAddOpen(false);
-      notify('Karyawan ditambahkan di web. Akses bot belum tersinkronisasi.');
+      notify('Karyawan disimpan di master Supabase. Data bot tidak berubah karena API v1 hanya menyediakan baca.');
       onChanged();
     } catch {
       setError('Tidak dapat menghubungi Supabase. Silakan coba lagi.');
@@ -79,6 +79,7 @@ export function EmployeeDirectory({
       !selected ||
       busy ||
       !canDelete ||
+      selected.source === 'bot' ||
       selected.id === currentEmployeeId
     )
       return;
@@ -90,13 +91,13 @@ export function EmployeeDirectory({
       });
       if (failure) {
         setError(
-          'Karyawan belum dapat dinonaktifkan. Periksa akses Finance dan migration database.',
+          'Karyawan belum dapat dinonaktifkan. Periksa akses Super Admin dan migration database.',
         );
         return;
       }
       setSelected(null);
       setConfirming(false);
-      notify('Karyawan dinonaktifkan di web. Akses bot belum tersinkronisasi.');
+      notify('Karyawan dinonaktifkan di master Supabase. Akses di bot tidak berubah karena API v1 hanya menyediakan baca.');
       onChanged();
     } catch {
       setError('Tidak dapat menghubungi Supabase. Silakan coba lagi.');
@@ -107,7 +108,7 @@ export function EmployeeDirectory({
 
   async function updateProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !selected || busy || !canEditProfile) return;
+    if (!supabase || !selected || busy || !canEditProfile || selected.source === 'bot') return;
     const data = new FormData(event.currentTarget);
     const position = String(data.get('position') ?? '').trim();
     const department = String(data.get('department') ?? '').trim();
@@ -146,7 +147,7 @@ export function EmployeeDirectory({
             Data karyawan{' '}
             <span className="inline-count">{employees.length}</span>
           </h2>
-          <p>Daftar karyawan di web untuk pengajuan perjalanan dinas.</p>
+          <p>Master karyawan bot yang dicerminkan di Supabase.</p>
         </div>
         <Button
           variant="primary"
@@ -160,8 +161,7 @@ export function EmployeeDirectory({
         </Button>
       </div>
       <div className="employee-sync-note">
-        Daftar ini belum tersinkron dengan bot WhatsApp; perubahan di web belum
-        mengaktifkan atau mencabut akses bot.
+        Daftar user bot dicerminkan saat Sinkronkan bot dijalankan dari tab Perjalanan dinas atau Reimburse. API bot v1 hanya menyediakan baca.
       </div>
       {employees.length === 0 && (
         <EmptyState
@@ -195,7 +195,7 @@ export function EmployeeDirectory({
                 WA: {employee.whatsapp || 'Belum ditambahkan'}
               </span>
               <span className="subtle-chip">
-                {employee.role === 'staff' ? 'Karyawan pengaju' : employee.role}
+                {employee.source === 'bot' ? 'Data bot' : employee.role === 'staff' ? 'Karyawan pengaju' : employee.role}
               </span>
             </button>
           </article>
@@ -210,7 +210,7 @@ export function EmployeeDirectory({
           }
         }}
         title="Tambah karyawan"
-        description="Daftarkan karyawan di data master web. Akses bot belum tersinkronisasi."
+        description="Tambahkan karyawan ke master Supabase. Perubahan tidak dikirim kembali ke bot karena API v1 hanya menyediakan baca."
       >
         <form onSubmit={register}>
           <label className="form-field">
@@ -238,7 +238,7 @@ export function EmployeeDirectory({
             />
           </label>
           <p className="muted">
-            Peran awal: staff. Gunakan nomor aktif; format 08, 62, atau +62
+            Karyawan bot: staff. Gunakan nomor aktif; format 08, 62, atau +62
             dapat digunakan.
           </p>
           {error && (
@@ -270,7 +270,7 @@ export function EmployeeDirectory({
           }
         }}
         title="Profil karyawan"
-        description="Data master karyawan yang tersimpan di web."
+        description={selected?.source === 'bot' ? 'Data user dari mirror API bot. API v1 belum menerima perubahan data.' : 'Data master karyawan yang tersimpan di Supabase.'}
       >
         {selected && (
           <>
@@ -296,7 +296,7 @@ export function EmployeeDirectory({
                 <dd>{selected.role}</dd>
               </div>
             </dl>
-            {canEditProfile && (editingProfile ? (
+            {canEditProfile && selected.source !== 'bot' && (editingProfile ? (
               <form className="employee-profile-edit" onSubmit={updateProfile}>
                 <label className="form-field">
                   Jabatan
@@ -316,13 +316,13 @@ export function EmployeeDirectory({
                 <Button onClick={() => setEditingProfile(true)}>Edit jabatan & departemen</Button>
               </div>
             ))}
-            {canDelete && selected.id !== currentEmployeeId && (
+            {canDelete && selected.source !== 'bot' && selected.id !== currentEmployeeId && (
               <div className="employee-actions">
                 {confirming ? (
                   <>
                     <p>
                       Nonaktifkan {selected.name}? Riwayat tetap tersimpan.
-                      Akses bot tidak berubah sampai integrasi tersedia.
+                      Akses bot tidak berubah karena API v1 hanya menyediakan baca.
                     </p>
                     <div className="dialog-actions">
                       <Button
