@@ -9,12 +9,16 @@ import type { Employee } from '@/types/finance';
 export function EmployeeDirectory({
   employees,
   canManage,
+  canDelete,
+  canEditProfile,
   currentEmployeeId,
   onChanged,
   notify,
 }: {
   employees: Employee[];
   canManage: boolean;
+  canDelete: boolean;
+  canEditProfile: boolean;
   currentEmployeeId: string | null;
   onChanged: () => void;
   notify: (message: string) => void;
@@ -22,6 +26,7 @@ export function EmployeeDirectory({
   const [addOpen, setAddOpen] = useState(false);
   const [selected, setSelected] = useState<Employee | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -73,7 +78,7 @@ export function EmployeeDirectory({
       !supabase ||
       !selected ||
       busy ||
-      !canManage ||
+      !canDelete ||
       selected.id === currentEmployeeId
     )
       return;
@@ -92,6 +97,39 @@ export function EmployeeDirectory({
       setSelected(null);
       setConfirming(false);
       notify('Karyawan dinonaktifkan di web. Akses bot belum tersinkronisasi.');
+      onChanged();
+    } catch {
+      setError('Tidak dapat menghubungi Supabase. Silakan coba lagi.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase || !selected || busy || !canEditProfile) return;
+    const data = new FormData(event.currentTarget);
+    const position = String(data.get('position') ?? '').trim();
+    const department = String(data.get('department') ?? '').trim();
+    if (position.length > 80 || department.length > 80) {
+      setError('Jabatan dan departemen maksimal 80 karakter.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const { error: failure } = await supabase.rpc('update_employee_profile_details', {
+        p_employee_id: selected.id,
+        p_position: position,
+        p_department: department || null,
+      });
+      if (failure) {
+        setError('Data jabatan dan departemen belum dapat disimpan. Pastikan migration terbaru sudah dijalankan.');
+        return;
+      }
+      setSelected({ ...selected, position, department });
+      setEditingProfile(false);
+      notify('Jabatan dan departemen karyawan berhasil diperbarui.');
       onChanged();
     } catch {
       setError('Tidak dapat menghubungi Supabase. Silakan coba lagi.');
@@ -139,6 +177,7 @@ export function EmployeeDirectory({
               onClick={() => {
                 setError('');
                 setConfirming(false);
+                setEditingProfile(false);
                 setSelected(employee);
               }}
               aria-label={`Lihat profil ${employee.name}`}
@@ -242,11 +281,11 @@ export function EmployeeDirectory({
               </div>
               <div>
                 <dt>Jabatan</dt>
-                <dd>{selected.position}</dd>
+                <dd>{selected.position || 'Belum diatur'}</dd>
               </div>
               <div>
                 <dt>Departemen</dt>
-                <dd>{selected.department}</dd>
+                <dd>{selected.department || 'Belum diatur'}</dd>
               </div>
               <div>
                 <dt>WhatsApp</dt>
@@ -257,7 +296,27 @@ export function EmployeeDirectory({
                 <dd>{selected.role}</dd>
               </div>
             </dl>
-            {canManage && selected.id !== currentEmployeeId && (
+            {canEditProfile && (editingProfile ? (
+              <form className="employee-profile-edit" onSubmit={updateProfile}>
+                <label className="form-field">
+                  Jabatan
+                  <input name="position" defaultValue={selected.position} maxLength={80} />
+                </label>
+                <label className="form-field">
+                  Departemen
+                  <input name="department" defaultValue={selected.department} maxLength={80} />
+                </label>
+                <div className="dialog-actions">
+                  <Button type="button" disabled={busy} onClick={() => setEditingProfile(false)}>Batal</Button>
+                  <Button type="submit" variant="primary" disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan perubahan'}</Button>
+                </div>
+              </form>
+            ) : (
+              <div className="employee-actions">
+                <Button onClick={() => setEditingProfile(true)}>Edit jabatan & departemen</Button>
+              </div>
+            ))}
+            {canDelete && selected.id !== currentEmployeeId && (
               <div className="employee-actions">
                 {confirming ? (
                   <>

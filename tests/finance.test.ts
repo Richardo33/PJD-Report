@@ -1,6 +1,12 @@
 ﻿import { describe, expect, it } from 'vitest';
 import { initialRequests } from './finance-fixture';
-import { canDecide, decideRequest, filterRequests } from '@/lib/finance';
+import {
+  canDecide,
+  decideRequest,
+  filterRequests,
+  formatBadgeCount,
+  pendingCountForKind,
+} from '@/lib/finance';
 describe('Finance demo behavior', () => {
   it('filters search, month, kind and status together', () => {
     expect(
@@ -29,6 +35,13 @@ describe('Finance demo behavior', () => {
   it('blocks Director and supervisor steps for Finance', () => {
     expect(canDecide(initialRequests[7])).toBe(false);
     expect(() => decideRequest(initialRequests[7], 'Disetujui', '')).toThrow();
+  });
+  it('counts only actionable items per tab and caps notification badges at 99+', () => {
+    expect(pendingCountForKind(initialRequests, 'Reimburse')).toBe(2);
+    expect(pendingCountForKind(initialRequests, 'PJD')).toBe(1);
+    expect(formatBadgeCount(0)).toBe('0');
+    expect(formatBadgeCount(99)).toBe('99');
+    expect(formatBadgeCount(100)).toBe('99+');
   });
   it('does not allow a second decision or mutate its input', () => {
     const approved = decideRequest(initialRequests[0], 'Disetujui', '');

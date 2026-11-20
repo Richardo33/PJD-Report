@@ -125,7 +125,10 @@ dashboard tidak membuat pengajuan.
 
 ### Keamanan dashboard (wajib)
 
-- Tidak ada halaman data tanpa login; tidak ada pendaftaran publik.
+- Tidak ada halaman data tanpa login. Pendaftaran akun Auth dari halaman publik
+  diperbolehkan, tetapi sesi pendaftar langsung ditutup dan akun belum mendapat
+  akses sampai administrator menghubungkan UUID Auth ke profil karyawan aktif.
+  Pendaftaran tidak menentukan role atau employee ID dari input pengguna.
 - Identitas pengguna web = baris `users` yang sama (peran dari data
   master). Aksi dibatasi peran: staf hanya melihat miliknya, Finance
   memutuskan reimburse + kasbon, Direktur/atasan memutuskan tahapnya.

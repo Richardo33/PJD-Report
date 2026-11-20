@@ -1,10 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 export const metadata: Metadata = {
-  title: {
-    default: 'Ringkasan | Indotek Finance',
-    template: '%s | Indotek Finance',
-  },
+  title: 'PJD-Report',
   description:
     'Workspace Finance untuk meninjau reimburse, perjalanan dinas, dan rekap PT Indotek Buana Karya. Pratinjau frontend dengan data contoh.',
   robots: { index: false, follow: false },

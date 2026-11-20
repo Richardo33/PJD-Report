@@ -1,5 +1,11 @@
 export type Section =
-  'overview' | 'reimburse' | 'pjd' | 'reports' | 'users' | 'audit';
+  | 'overview'
+  | 'reimburse'
+  | 'pjd'
+  | 'reports'
+  | 'users'
+  | 'audit'
+  | 'admin';
 export type RequestStatus = 'Menunggu' | 'Disetujui' | 'Ditolak' | 'Dibatalkan';
 export interface EvidenceFile {
   name: string;
@@ -49,4 +55,5 @@ export interface UserProfile {
   department: string | null;
   whatsapp: string;
   email: string | null;
+  accountRole?: 'super_admin' | 'staff' | null;
 }

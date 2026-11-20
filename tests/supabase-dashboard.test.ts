@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { loadDashboard, toRequest } from '@/lib/supabase/dashboard';
+import {
+  loadDashboard,
+  ProfileAccessError,
+  toRequest,
+} from '@/lib/supabase/dashboard';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 describe('integrasi data Supabase', () => {
@@ -54,6 +58,33 @@ describe('integrasi data Supabase', () => {
     );
     expect(from).not.toHaveBeenCalled();
   });
+  it('membedakan profil hilang/nonaktif dari gangguan saat memeriksa profil', async () => {
+    const makeClient = (data: unknown, error: unknown) =>
+      ({
+        auth: {
+          getUser: vi.fn().mockResolvedValue({
+            data: { user: { id: 'user-1' } },
+            error: null,
+          }),
+        },
+        from: vi.fn(() => ({
+          select: () => ({
+            eq: () => ({ maybeSingle: async () => ({ data, error }) }),
+          }),
+        })),
+      }) as unknown as SupabaseClient;
+    await expect(loadDashboard(makeClient(null, null))).rejects.toBeInstanceOf(
+      ProfileAccessError,
+    );
+    await expect(
+      loadDashboard(
+        makeClient({ employee_id: 'employee-1', active: false }, null),
+      ),
+    ).rejects.toBeInstanceOf(ProfileAccessError);
+    await expect(
+      loadDashboard(makeClient(null, { message: 'network unavailable' })),
+    ).rejects.toThrow('Status akun belum dapat diperiksa');
+  });
   it('memuat data dan membuat tautan terbatas untuk foto yang diizinkan', async () => {
     const people = [
       {
@@ -98,12 +129,14 @@ describe('integrasi data Supabase', () => {
             ? {
                 eq: () => ({
                   maybeSingle: async () => ({
-                    data: { employee_id: 'employee-1' },
+                    data: { employee_id: 'employee-1', active: true },
                     error: null,
                   }),
                 }),
               }
-            : {
+            : table === 'admin_accounts'
+              ? { eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: 'PGRST205' } }) }) }
+              : {
                 order: () => ({
                   limit: async () => ({
                     data: table === 'trips' ? trips : [],
@@ -143,12 +176,16 @@ describe('integrasi data Supabase', () => {
             ? {
                 eq: () => ({
                   maybeSingle: async () => ({
-                    data: { employee_id: 'employee-1' },
+                    data: { employee_id: 'employee-1', active: true },
                     error: null,
                   }),
                 }),
               }
-            : table === 'employees'
+            : table === 'admin_accounts'
+              ? {
+                  eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: 'PGRST205' } }) }),
+                }
+              : table === 'employees'
               ? {
                   limit: async () =>
                     columns.includes('active')

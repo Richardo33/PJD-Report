@@ -9,10 +9,7 @@ import {
   Bell,
   ChevronRight,
   CircleHelp,
-  LogOut,
   Menu,
-  Search,
-  ShieldCheck,
   X,
   CalendarDays,
   ArrowUpRight,
@@ -22,8 +19,8 @@ import { navigation } from '@/constants/navigation';
 import { Button, Modal } from '@/components/ui';
 import { currentMonth } from '@/lib/date';
 import { supabase, supabaseConfigured } from '@/lib/supabase/client';
-import { loadDashboard } from '@/lib/supabase/dashboard';
-import { downloadReport } from '@/lib/finance';
+import { loadDashboard, ProfileAccessError } from '@/lib/supabase/dashboard';
+import { canDecide, downloadReport, formatBadgeCount, pendingCountForKind } from '@/lib/finance';
 import { Overview } from './overview';
 import { RequestTable } from './request-table';
 import { DetailDialog } from './detail-dialog';
@@ -45,14 +42,6 @@ const SecondaryViews = dynamic(
   },
 );
 const Login = dynamic(() => import('./login').then((m) => m.Login));
-const subtitles: Record<Section, string> = {
-  overview: 'Pantau pengajuan dan kelola keputusan, dalam satu tempat.',
-  reimburse: 'Tinjau bukti dan proses pengajuan reimburse tim Anda.',
-  pjd: 'Pantau anggaran, realisasi, dan tahapan perjalanan dinas.',
-  reports: 'Ringkasan keuangan yang siap untuk pelaporan.',
-  users: 'Kelola data karyawan pengaju reimburse dan perjalanan dinas.',
-  audit: 'Setiap proses tercatat, setiap keputusan dapat ditelusuri.',
-};
 export function Workspace({
   initialSection = 'overview',
 }: {
@@ -63,16 +52,13 @@ export function Workspace({
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [pendingAdminCount, setPendingAdminCount] = useState(0);
   const [month, setMonth] = useState(currentMonth);
   const [dataReady, setDataReady] = useState(false);
   const [employeeManagementReady, setEmployeeManagementReady] = useState(false);
-  const [connectionMessage, setConnectionMessage] = useState(
-    supabaseConfigured
-      ? 'Memuat data Supabase?'
-      : 'Konfigurasi Supabase belum tersedia.',
-  );
   const [authReady, setAuthReady] = useState(!supabaseConfigured);
   const [authenticated, setAuthenticated] = useState(false);
+  const [authNotice, setAuthNotice] = useState('');
   const [dataVersion, setDataVersion] = useState(0);
   const [selected, setSelected] = useState<FinanceRequest | null>(null);
   const [sidebar, setSidebar] = useState(false);
@@ -92,6 +78,7 @@ export function Workspace({
       setEmployees([]);
       setAudit([]);
       setCurrentUser(null);
+      setPendingAdminCount(0);
       setSelected(null);
       setDataReady(false);
       setEmployeeManagementReady(false);
@@ -104,36 +91,54 @@ export function Workspace({
           setAuthReady(true);
           return;
         }
-        setAuthenticated(true);
-        setAuthReady(true);
         const result = await loadDashboard(client);
         if (!alive || version !== generation) return;
+        let adminRequestsCount = 0;
+        if (result.user.accountRole === 'super_admin') {
+          const { count, error } = await client
+            .from('registration_requests')
+            .select('auth_user_id', { count: 'exact', head: true })
+            .or('status.eq.pending,and(status.eq.rejected,auth_deleted_at.is.null)');
+          if (!alive || version !== generation) return;
+          if (!error) adminRequestsCount = count ?? 0;
+        }
+        setAuthenticated(true);
+        setAuthReady(true);
+        setAuthNotice('');
         setRequests(result.requests);
         setEmployees(result.employees);
         setAudit(result.audit);
         setCurrentUser(result.user);
+        setPendingAdminCount(adminRequestsCount);
         setDataReady(true);
         setEmployeeManagementReady(result.employeeManagementReady);
-        setConnectionMessage(
-          !result.employeeManagementReady
-            ? 'Data PJD berhasil dimuat. Pengelolaan karyawan memerlukan migration database terbaru.'
-            : result.evidenceUnavailable
-              ? 'Data PJD berhasil dimuat, tetapi sebagian bukti belum dapat diakses.'
-              : 'Data Supabase terhubung. Aksi persetujuan dan pencatatan masih dalam tahap pengembangan.',
-        );
+        if (result.user.accountRole !== 'super_admin') {
+          setSection('overview');
+          if (location.hash === '#admin')
+            window.history.replaceState(null, '', '#overview');
+        }
       } catch (error) {
         if (alive && version === generation) {
           setAuthReady(true);
-          setConnectionMessage(
-            error instanceof Error
-              ? error.message
-              : 'Supabase tidak dapat diakses.',
-          );
+          if (error instanceof ProfileAccessError) {
+            setAuthenticated(false);
+            setAuthNotice(
+              'Akun belum terhubung ke data karyawan aktif. Minta admin mengaktifkan akses Anda.',
+            );
+            void client.auth.signOut({ scope: 'local' });
+            return;
+          }
+          setAuthenticated(true);
+          setToast(error instanceof Error ? error.message : 'Supabase tidak dapat diakses.');
         }
       }
     };
     void refresh();
-    const { data } = client.auth.onAuthStateChange(() => {
+    const { data } = client.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN') {
+        setSection('overview');
+        window.history.replaceState(null, '', '#overview');
+      }
       setTimeout(() => {
         if (alive) void refresh();
       }, 0);
@@ -152,17 +157,23 @@ export function Workspace({
   useEffect(() => {
     const handler = () => {
       const hash = location.hash.slice(1);
+      if (hash === 'admin' && currentUser?.accountRole !== 'super_admin') {
+        setSection('overview');
+        window.history.replaceState(null, '', '#overview');
+        return;
+      }
       if (navigation.some((n) => n.id === hash)) setSection(hash as Section);
     };
     handler();
     window.addEventListener('hashchange', handler);
     return () => window.removeEventListener('hashchange', handler);
-  }, []);
+  }, [currentUser?.accountRole]);
   function navigate(id: Section) {
+    if (id === 'admin' && currentUser?.accountRole !== 'super_admin') return;
     setSection(id);
     setSidebar(false);
     window.history.replaceState(null, '', `#${id}`);
-    document.title = `${navigation.find((n) => n.id === id)?.label} | Indotek Finance`;
+    document.title = 'PJD-Report';
   }
   if (!authReady)
     return (
@@ -170,7 +181,8 @@ export function Workspace({
         Memeriksa sesi?
       </main>
     );
-  if (!authenticated) return <Login onEnter={() => setAuthenticated(true)} />;
+  if (!authenticated)
+    return <Login notice={authNotice} onEnter={() => setAuthenticated(true)} />;
   const period = new Intl.DateTimeFormat('id-ID', {
     month: 'long',
     year: 'numeric',
@@ -179,15 +191,23 @@ export function Workspace({
   const monthRequests = requests.filter((request) =>
     request.date.startsWith(month),
   );
-  const today = new Intl.DateTimeFormat('id-ID', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'Asia/Jakarta',
-  }).format(new Date());
   const user = currentUser;
-  const active = navigation.find((n) => n.id === section)!;
+  const resolvedSection: Section = section === 'admin' && user?.accountRole !== 'super_admin'
+    ? 'overview'
+    : section;
+  const active = navigation.find((n) => n.id === resolvedSection)!;
+  const pendingReimburseCount = pendingCountForKind(requests, 'Reimburse');
+  const pendingPjdCount = pendingCountForKind(requests, 'PJD');
+  const actionableFinanceCount = pendingReimburseCount + pendingPjdCount;
+  const badgeCountForSection = (id: Section) => {
+    if (id === 'reimburse') return pendingReimburseCount;
+    if (id === 'pjd') return pendingPjdCount;
+    if (id === 'admin') return pendingAdminCount;
+    return 0;
+  };
+  const visibleNavigation = navigation.filter(
+    (item) => item.id !== 'admin' || user?.accountRole === 'super_admin',
+  );
   return (
     <div className="workspace">
       <a href="#main-content" className="skip-link">
@@ -212,9 +232,9 @@ export function Workspace({
           <CompanyLogo />
         </a>
         <nav>
-          {navigation.map((item, index) => (
+          {visibleNavigation.map((item, index) => (
             <div key={item.id}>
-              {(index === 0 || item.group !== navigation[index - 1].group) && (
+              {(index === 0 || item.group !== visibleNavigation[index - 1].group) && (
                 <p className="nav-label">{item.group}</p>
               )}
               <a
@@ -223,19 +243,17 @@ export function Workspace({
                   e.preventDefault();
                   navigate(item.id);
                 }}
-                className={`nav-item ${section === item.id ? 'active' : ''}`}
-                aria-current={section === item.id ? 'page' : undefined}
+                className={`nav-item ${resolvedSection === item.id ? 'active' : ''}`}
+                aria-current={resolvedSection === item.id ? 'page' : undefined}
               >
                 <item.icon size={19} />
                 <span>{item.label}</span>
-                {item.id === 'reimburse' && (
-                  <span className="nav-count">
-                    {
-                      requests.filter(
-                        (r) =>
-                          r.kind === 'Reimburse' && r.status === 'Menunggu',
-                      ).length
-                    }
+                {badgeCountForSection(item.id) > 0 && (
+                  <span
+                    className="nav-count"
+                    aria-label={`${badgeCountForSection(item.id)} perlu diproses`}
+                  >
+                    {formatBadgeCount(badgeCountForSection(item.id))}
                   </span>
                 )}
               </a>
@@ -276,32 +294,17 @@ export function Workspace({
           </div>
           <div className="topbar-actions">
             <ThemeToggle />
-            <span className="demo-chip">Supabase workspace</span>
-            <button
-              className="icon-button"
-              aria-label="Cari pengajuan"
-              onClick={() => {
-                navigate('reimburse');
-                setTimeout(
-                  () =>
-                    document
-                      .querySelector<HTMLInputElement>(
-                        'input[aria-label="Cari pengajuan"]',
-                      )
-                      ?.focus(),
-                  0,
-                );
-              }}
-            >
-              <Search size={19} />
-            </button>
             <button
               className="icon-button notification-button"
-              aria-label="Lihat notifikasi"
+              aria-label={
+                actionableFinanceCount > 0
+                  ? `Lihat notifikasi, ${formatBadgeCount(actionableFinanceCount)} perlu diproses`
+                  : 'Lihat notifikasi'
+              }
               onClick={() => setNotifications(true)}
             >
               <Bell size={19} />
-              <i />
+              {actionableFinanceCount > 0 && <i aria-hidden="true" />}
             </button>
             <span className="topbar-divider" />
             <AccountMenu user={user} onError={setToast}>
@@ -313,62 +316,52 @@ export function Workspace({
         </header>
         <main id="main-content" className="main-content">
           <div className="page-heading">
-            <div>
-              <div className="page-eyebrow">
-                Ringkasan Finance <span>/</span> {period}
-              </div>
+            <div className="page-heading-copy">
               <h1>
-                {section === 'overview' ? 'Dashboard PJD' : active.label}
-                <span className="heading-dot">.</span>
+                {resolvedSection === 'overview' ? 'Dashboard PJD' : active.label}
               </h1>
-              <p>{subtitles[section]}</p>
+              <div className="page-heading-description" aria-hidden="true" />
             </div>
-            <div className="heading-actions">
-              <label className="date-chip dashboard-month">
-                <CalendarDays size={16} />
-                <input
-                  type="month"
-                  aria-label="Pilih bulan dan tahun dashboard"
-                  value={month}
-                  onChange={(event) => {
-                    if (event.target.value) setMonth(event.target.value);
-                  }}
-                />
-              </label>
-              <Button
-                disabled={exporting || !dataReady || !monthRequests.length}
-                onClick={async () => {
-                  setExporting(true);
-                  try {
-                    await downloadReport(requests, month, false);
-                    setToast('Rekap berhasil diunduh.');
-                  } catch {
-                    setToast('Unduhan gagal. Silakan coba lagi.');
-                  } finally {
-                    setExporting(false);
-                  }
-                }}
-              >
-                <ArrowDownToLine size={16} />
-                {exporting ? 'Menyiapkan…' : 'Ekspor laporan'}
-              </Button>
+            <div
+              className={`heading-actions ${resolvedSection === 'overview' ? '' : 'is-empty'}`}
+              aria-hidden={resolvedSection !== 'overview'}
+            >
+              {resolvedSection === 'overview' && (
+                <>
+                  <label className="date-chip dashboard-month">
+                    <CalendarDays size={16} />
+                    <input
+                      type="month"
+                      aria-label="Pilih bulan dan tahun dashboard"
+                      value={month}
+                      onChange={(event) => {
+                        if (event.target.value) setMonth(event.target.value);
+                      }}
+                    />
+                  </label>
+                  <Button
+                    disabled={exporting || !dataReady || !monthRequests.length}
+                    onClick={async () => {
+                      setExporting(true);
+                      try {
+                        await downloadReport(requests, month, false);
+                        setToast('Rekap berhasil diunduh.');
+                      } catch {
+                        setToast('Unduhan gagal. Silakan coba lagi.');
+                      } finally {
+                        setExporting(false);
+                      }
+                    }}
+                  >
+                    <ArrowDownToLine size={16} />
+                    {exporting ? 'Menyiapkan…' : 'Ekspor laporan'}
+                  </Button>
+                </>
+              )}
             </div>
-          </div>
-          <div className="welcome-line">
-            <span>
-              <span className="status-light" />
-              Selamat bekerja.{' '}
-              <span className="welcome-muted">
-                Berikut aktivitas keuangan tim Anda.
-              </span>
-            </span>
-            <span>{today}</span>
-          </div>
-          <div className="info-banner" role="status">
-            {connectionMessage}
           </div>
           {dataReady &&
-            (section === 'overview' ? (
+            (resolvedSection === 'overview' ? (
               <>
                 <Overview
                   requests={requests}
@@ -384,58 +377,42 @@ export function Workspace({
                   onViewAll={() => navigate('reimburse')}
                 />
               </>
-            ) : section === 'reimburse' || section === 'pjd' ? (
-              <>
-                <div className="info-banner">
-                  <ShieldCheck size={18} />
-                  <span>
-                    {section === 'pjd'
-                      ? 'Aksi Finance mencakup verifikasi F-17. Tahapan atasan dan Direktur tetap melalui WhatsApp.'
-                      : 'Pengajuan baru dilakukan melalui WhatsApp. Tinjau detail sebelum membuat keputusan.'}
-                  </span>
-                </div>
-                <RequestTable
-                  key={section}
-                  requests={requests}
-                  kind={section === 'pjd' ? 'PJD' : 'Reimburse'}
-                  title={
-                    section === 'pjd'
-                      ? 'Pengajuan perjalanan dinas'
-                      : 'Daftar reimburse'
-                  }
-                  onSelect={setSelected}
-                />
-              </>
+            ) : resolvedSection === 'reimburse' || resolvedSection === 'pjd' ? (
+              <RequestTable
+                key={resolvedSection}
+                requests={requests}
+                kind={resolvedSection === 'pjd' ? 'PJD' : 'Reimburse'}
+                title={
+                  resolvedSection === 'pjd'
+                    ? 'Pengajuan perjalanan dinas'
+                    : 'Daftar reimburse'
+                }
+                onSelect={setSelected}
+              />
             ) : (
               <SecondaryViews
-                key={`${section}-${employees.map((e) => e.name).join('|')}`}
-                section={section}
+                key={`${resolvedSection}-${employees.map((e) => e.name).join('|')}`}
+                section={resolvedSection}
                 employees={employees}
                 canManageEmployees={
                   user?.role === 'finance' && employeeManagementReady
+                }
+                canDeleteEmployees={
+                  user?.accountRole === 'super_admin' && employeeManagementReady
+                }
+                canEditEmployeeProfiles={
+                  user?.accountRole === 'super_admin' && employeeManagementReady
                 }
                 currentEmployeeId={user?.id ?? null}
                 onEmployeesChanged={() => setDataVersion((v) => v + 1)}
                 requests={requests}
                 audit={audit}
                 notify={setToast}
+                currentUser={currentUser}
               />
             ))}
           <footer className="page-footer">
             <span>© 2026 {company.legalName}</span>
-            <span>
-              <ShieldCheck size={13} />
-              PJD: akses baca
-              <span className="footer-divider">·</span>
-              <button
-                onClick={() => {
-                  if (supabase) void supabase.auth.signOut();
-                }}
-              >
-                <LogOut size={13} />
-                Keluar
-              </button>
-            </span>
           </footer>
         </main>
       </div>
@@ -466,9 +443,6 @@ export function Workspace({
             Pilih periode di Rekap & laporan. XLSX berisi data yang dapat
             diakses akun Anda.
           </p>
-          <div className="info-banner">
-            Sinkronisasi bot dan aksi perubahan data belum tersedia.
-          </div>
         </div>
       </Modal>
       <Modal
@@ -479,7 +453,7 @@ export function Workspace({
       >
         <div className="notification-list">
           {requests
-            .filter((r) => r.status === 'Menunggu')
+            .filter(canDecide)
             .map((r) => (
               <button
                 key={r.id}

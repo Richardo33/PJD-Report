@@ -33,6 +33,13 @@ type Snapshot = {
   evidenceUnavailable: boolean;
 };
 
+export class ProfileAccessError extends Error {
+  constructor() {
+    super('Akun belum terhubung ke data karyawan aktif.');
+    this.name = 'ProfileAccessError';
+  }
+}
+
 export function toRequest(
   trip: TripRow,
   employee: EmployeeRow,
@@ -93,13 +100,19 @@ export async function loadDashboard(client: SupabaseClient): Promise<Snapshot> {
   if (authError || !auth.user) throw new Error('Belum masuk ke Supabase.');
   const profile = await client
     .from('profiles')
-    .select('employee_id')
+    .select('employee_id,active')
     .eq('auth_user_id', auth.user.id)
     .maybeSingle();
-  if (profile.error || !profile.data)
-    throw new Error('Akun belum terhubung ke data karyawan aktif.');
+  if (profile.error)
+    throw new Error('Status akun belum dapat diperiksa. Coba lagi sebentar.');
+  if (!profile.data?.active) throw new ProfileAccessError();
   const employeeId = profile.data.employee_id;
-  const [initialPeople, trips, logs] = await Promise.all([
+  const [accountAccess, initialPeople, trips, logs] = await Promise.all([
+    client
+      .from('admin_accounts')
+      .select('role,active')
+      .eq('auth_user_id', auth.user.id)
+      .maybeSingle(),
     client
       .from('employees')
       .select('id,name,department,position,wa_number,role,active')
@@ -117,6 +130,9 @@ export async function loadDashboard(client: SupabaseClient): Promise<Snapshot> {
       .order('created_at', { ascending: false })
       .limit(1000),
   ]);
+  const accountSchemaReady = !accountAccess.error || accountAccess.error.code === 'PGRST205';
+  if (accountAccess.error && !accountSchemaReady)
+    throw new Error('Role akun belum dapat diperiksa. Periksa migration dan hak akses.');
   const employeeManagementReady = initialPeople.error?.code !== '42703';
   const people = employeeManagementReady
     ? initialPeople
@@ -142,7 +158,9 @@ export async function loadDashboard(client: SupabaseClient): Promise<Snapshot> {
   }));
   const records = trips.data as TripRow[];
   const user = employees.find((e) => e.id === employeeId);
-  if (!user) throw new Error('Data karyawan untuk akun ini tidak tersedia.');
+  // RLS hides the employee row when that employee has been deactivated.
+  // All relevant reads succeeded, so a missing self row means access is no longer active.
+  if (!user) throw new ProfileAccessError();
   let evidenceUnavailable = false;
   const mapped = await Promise.all(
     records.map(async (trip) => {
@@ -225,6 +243,9 @@ export async function loadDashboard(client: SupabaseClient): Promise<Snapshot> {
       department: user.department,
       whatsapp: user.wa_number,
       email: auth.user.email ?? null,
+      accountRole: accountSchemaReady && accountAccess.data?.active
+        ? (accountAccess.data.role as 'super_admin' | 'staff')
+        : null,
     },
   };
 }

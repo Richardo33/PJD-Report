@@ -35,6 +35,15 @@ export function canDecide(request: FinanceRequest) {
       request.stage === 'Verifikasi laporan F-17')
   );
 }
+export function pendingCountForKind(
+  requests: FinanceRequest[],
+  kind: FinanceRequest['kind'],
+) {
+  return requests.filter((request) => request.kind === kind && canDecide(request)).length;
+}
+export function formatBadgeCount(count: number) {
+  return count > 99 ? '99+' : String(count);
+}
 export function decideRequest(
   request: FinanceRequest,
   status: RequestStatus,

@@ -4,31 +4,40 @@ import { currentMonth } from '@/lib/date';
 import type { Employee } from '@/types/finance';
 import { Download, FileSpreadsheet } from 'lucide-react';
 import { EmployeeDirectory } from './employee-directory';
+import { AdminManagement } from './admin-management';
 import { Button, EmptyState } from '@/components/ui';
 import { downloadReport, rupiah } from '@/lib/finance';
 import type { AuditEntry, FinanceRequest, Section } from '@/types/finance';
+import type { UserProfile } from '@/types/finance';
 export function SecondaryViews({
   section,
   employees,
   canManageEmployees,
+  canDeleteEmployees,
+  canEditEmployeeProfiles,
   currentEmployeeId,
   onEmployeesChanged,
   requests,
   audit,
   notify,
+  currentUser,
 }: {
   section: Section;
   employees: Employee[];
   canManageEmployees: boolean;
+  canDeleteEmployees: boolean;
+  canEditEmployeeProfiles: boolean;
   currentEmployeeId: string | null;
   onEmployeesChanged: () => void;
   requests: FinanceRequest[];
   audit: AuditEntry[];
   notify: (message: string) => void;
+  currentUser: UserProfile | null;
 }) {
   const [month, setMonth] = useState(currentMonth);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
+  if (section === 'admin') return <AdminManagement currentUser={currentUser} />;
   if (section === 'reports') {
     const rows = requests.filter((r) => r.date.startsWith(month));
     return (
@@ -94,6 +103,8 @@ export function SecondaryViews({
       <EmployeeDirectory
         employees={employees}
         canManage={canManageEmployees}
+        canDelete={canDeleteEmployees}
+        canEditProfile={canEditEmployeeProfiles}
         currentEmployeeId={currentEmployeeId}
         onChanged={onEmployeesChanged}
         notify={notify}

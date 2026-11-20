@@ -5,6 +5,10 @@ async function mockSupabase(
   rejectLogin = false,
   role = 'finance',
   legacy = false,
+  profileMissing = false,
+  rejectSignup = false,
+  immediateSignup = false,
+  accountRole = 'staff',
 ) {
   const employees = [
     {
@@ -50,6 +54,24 @@ async function mockSupabase(
   ].join('.');
   await page.route('**/auth/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/signup')) {
+      if (rejectSignup)
+        return route.fulfill({
+          status: 422,
+          json: { code: 'user_already_exists', msg: 'User already registered' },
+        });
+      if (immediateSignup)
+        return route.fulfill({
+          json: {
+            access_token: jwt,
+            token_type: 'bearer',
+            expires_in: 3600,
+            refresh_token: 'mock-refresh-token',
+            user,
+          },
+        });
+      return route.fulfill({ json: user });
+    }
     if (path.endsWith('/token')) {
       if (rejectLogin)
         return route.fulfill({
@@ -75,7 +97,13 @@ async function mockSupabase(
   await page.route('**/rest/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/profiles'))
-      return route.fulfill({ json: { employee_id: 'employee-1' } });
+      return route.fulfill({
+        json: profileMissing
+          ? null
+          : { employee_id: 'employee-1', active: true },
+      });
+    if (path.endsWith('/admin_accounts'))
+      return route.fulfill({ json: [{ role: accountRole, active: true }] });
     if (path.endsWith('/rpc/register_employee')) {
       const payload = route.request().postDataJSON();
       if (employees.some((e) => e.wa_number === payload.p_wa_number))
@@ -101,12 +129,18 @@ async function mockSupabase(
       return route.fulfill({ status: 204 });
     }
     if (path.endsWith('/employees')) {
-      const columns =
-        new URL(route.request().url()).searchParams.get('select') ?? '';
+      const params = new URL(route.request().url()).searchParams;
+      const columns = params.get('select') ?? '';
       if (legacy && columns.includes('active'))
         return route.fulfill({
           status: 400,
           json: { code: '42703', message: 'missing column' },
+        });
+      if (params.has('id'))
+        return route.fulfill({
+          json: {
+            active: employees.find((e) => e.id === 'employee-1')?.active,
+          },
         });
       return route.fulfill({ json: employees });
     }
@@ -144,6 +178,19 @@ async function mockSupabase(
     });
   });
 }
+
+test('staff yang membuka tautan Manajemen Admin diarahkan ke Ringkasan', async ({ page }) => {
+  await mockSupabase(page, false, 'staff', false, false, false, false, 'staff');
+  await page.goto('/#admin');
+  await page.getByLabel('Email').fill('uji@example.com');
+  await page.getByPlaceholder('Minimal 8 karakter').fill('test-password');
+  await page.getByRole('button', { name: 'Masuk', exact: true }).click();
+
+  await expect(page.getByRole('heading', { name: 'Dashboard PJD' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Manajemen admin' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Kelola akses pengguna' })).toHaveCount(0);
+  await expect(page).toHaveURL(/#overview$/);
+});
 
 test('login dan data PJD berasal dari Supabase (respons tiruan)', async ({
   page,
@@ -192,6 +239,72 @@ test('login yang ditolak tidak membuka dashboard', async ({ page }) => {
       .getByRole('alert')
       .filter({ hasText: 'Email atau kata sandi tidak valid' }),
   ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Dashboard PJD.' }),
+  ).toHaveCount(0);
+});
+
+test('registrasi meminta verifikasi email dan menyediakan kembali ke login', async ({
+  page,
+}) => {
+  await mockSupabase(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Daftar', exact: true }).click();
+  await page.getByLabel('Email').fill('hinata@example.test');
+  await page.getByPlaceholder('Minimal 8 karakter').fill('password-valid');
+  await page.getByLabel('Konfirmasi kata sandi').fill('password-valid');
+  await page.getByRole('button', { name: 'Buat akun' }).click();
+  await expect(page.getByRole('status')).toContainText(
+    'Periksa email untuk verifikasi',
+  );
+  await page.getByRole('button', { name: 'Kembali ke masuk' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Selamat datang kembali' }),
+  ).toBeVisible();
+});
+
+test('registrasi menampilkan pesan kegagalan Auth', async ({ page }) => {
+  await mockSupabase(page, false, 'finance', false, false, true);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Daftar', exact: true }).click();
+  await page.getByLabel('Email').fill('hinata@example.test');
+  await page.getByPlaceholder('Minimal 8 karakter').fill('password-valid');
+  await page.getByLabel('Konfirmasi kata sandi').fill('password-valid');
+  await page.getByRole('button', { name: 'Buat akun' }).click();
+  await expect(page.locator('p[role="alert"]')).toHaveText(
+    'Email ini sudah terdaftar. Silakan masuk.',
+  );
+});
+
+test('registrasi tanpa verifikasi email langsung menutup sesi Auth', async ({
+  page,
+}) => {
+  await mockSupabase(page, false, 'finance', false, false, false, true);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Daftar', exact: true }).click();
+  await page.getByLabel('Email').fill('hinata@example.test');
+  await page.getByPlaceholder('Minimal 8 karakter').fill('password-valid');
+  await page.getByLabel('Konfirmasi kata sandi').fill('password-valid');
+  await page.getByRole('button', { name: 'Buat akun' }).click();
+  await expect(page.getByRole('status')).toContainText(
+    'Admin perlu menghubungkan akun ke data karyawan',
+  );
+  await expect(
+    page.getByRole('heading', { name: 'Dashboard PJD.' }),
+  ).toHaveCount(0);
+});
+
+test('akun Auth tanpa profil karyawan tetap tertahan di layar login', async ({
+  page,
+}) => {
+  await mockSupabase(page, false, 'finance', false, true);
+  await page.goto('/');
+  await page.getByLabel('Email').fill('uji@example.com');
+  await page.getByPlaceholder('Minimal 8 karakter').fill('test-password');
+  await page.getByRole('button', { name: 'Masuk', exact: true }).click();
+  await expect(page.locator('p[role="alert"]')).toContainText(
+    'Akun belum terhubung ke data karyawan aktif',
+  );
   await expect(
     page.getByRole('heading', { name: 'Dashboard PJD.' }),
   ).toHaveCount(0);
@@ -323,6 +436,12 @@ test('staf tidak dapat menambah atau menonaktifkan karyawan (respons tiruan)', a
   }
   await page.getByRole('link', { name: 'Karyawan', exact: true }).click();
   await expect(
+    page.getByLabel('Pilih bulan dan tahun dashboard'),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Ekspor laporan' }),
+  ).toHaveCount(0);
+  await expect(
     page.getByRole('button', { name: 'Tambah karyawan' }),
   ).toBeDisabled();
   await page
@@ -342,17 +461,23 @@ test('dashboard memuat skema lama dan memfilter bulan serta ekspor (respons tiru
   await page.getByLabel('Email').fill('uji@example.com');
   await page.getByPlaceholder('Minimal 8 karakter').fill('test-password');
   await page.getByRole('button', { name: 'Masuk', exact: true }).click();
-  await expect(
-    page.getByText('Pengelolaan karyawan memerlukan migration', {
-      exact: false,
-    }),
-  ).toBeVisible();
+  await expect(page.locator('.page-heading-meta')).toHaveCount(0);
+  await expect(page.locator('.page-heading-copy')).toHaveCSS('min-height', '64px');
+  await expect(page.locator('.heading-actions')).toHaveCSS(
+    'min-height',
+    isMobile ? '92px' : '40px',
+  );
+  await expect(page.getByText('Data Supabase terhubung.', { exact: false })).toHaveCount(0);
+  await expect(page.locator('.page-heading p')).toHaveCount(0);
   const month = page.getByLabel('Pilih bulan dan tahun dashboard');
   await expect(month).toBeVisible();
   await month.fill('2026-11');
   await expect(
     page.getByRole('row').filter({ hasText: 'DEMO-PJD-2611-018' }),
   ).toBeVisible();
+  await expect(page.locator('.nav-item[href="#pjd"] .nav-count')).toHaveText('1');
+  await expect(page.locator('.nav-item[href="#reimburse"] .nav-count')).toHaveCount(0);
+  await expect(page.locator('.notification-button i')).toHaveCount(1);
   await expect(
     page.locator('.kpi-card').filter({ hasText: 'Total pengajuan' }),
   ).toContainText('01');
@@ -376,6 +501,9 @@ test('dashboard memuat skema lama dan memfilter bulan serta ekspor (respons tiru
     await page.keyboard.press('Enter');
   }
   await page.getByRole('link', { name: 'Karyawan', exact: true }).click();
+  await expect(page.locator('.page-heading-meta')).toHaveCount(0);
+  await expect(page.locator('.heading-actions')).toHaveAttribute('aria-hidden', 'true');
+  await expect(page.locator('.page-heading p')).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Tambah karyawan' }),
   ).toBeDisabled();

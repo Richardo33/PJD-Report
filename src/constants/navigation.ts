@@ -5,6 +5,7 @@ import {
   ChartNoAxesCombined,
   UsersRound,
   History,
+  ShieldCheck,
 } from 'lucide-react';
 import type { Section } from '@/types/finance';
 export const navigation: {
@@ -42,6 +43,12 @@ export const navigation: {
     id: 'audit',
     label: 'Riwayat aktivitas',
     icon: History,
+    group: 'Administrasi',
+  },
+  {
+    id: 'admin',
+    label: 'Manajemen admin',
+    icon: ShieldCheck,
     group: 'Administrasi',
   },
 ];

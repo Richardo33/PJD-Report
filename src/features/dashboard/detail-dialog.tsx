@@ -1,7 +1,7 @@
 'use client';
 import { DemoEvidence } from '@/components/demo-evidence';
 import { useState } from 'react';
-import { ReceiptText, Check, X, Info } from 'lucide-react';
+import { ReceiptText, Check, X } from 'lucide-react';
 import { Badge, Button, Modal } from '@/components/ui';
 import { canDecide, rupiah, shortDate } from '@/lib/finance';
 import type { FinanceRequest, RequestStatus } from '@/types/finance';
@@ -77,20 +77,17 @@ export function DetailDialog({
             </div>
           </dl>
           {request.kind === 'PJD' && (
-            <div className="info-banner">
-              <Info size={18} />
-              <span>
-                Status pembayaran:{' '}
-                <strong>
-                  {readOnly
-                    ? 'Belum tersedia'
-                    : request.paid
-                      ? 'Lunas'
-                      : 'Belum lunas'}
-                </strong>
-                . Persetujuan atasan dan Direktur dilakukan melalui WhatsApp.
-              </span>
-            </div>
+            <p className="detail-payment-note">
+              Status pembayaran:{' '}
+              <strong>
+                {readOnly
+                  ? 'Belum tersedia'
+                  : request.paid
+                    ? 'Lunas'
+                    : 'Belum lunas'}
+              </strong>
+              . Persetujuan atasan dan Direktur dilakukan melalui WhatsApp.
+            </p>
           )}
           {request.kind === 'PJD' && (
             <section className="payment-section">
