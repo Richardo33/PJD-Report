@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Check, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { Check, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
 import { Button, EmptyState } from '@/components/ui';
 import { supabase } from '@/lib/supabase/client';
 import { formatBadgeCount } from '@/lib/finance';
@@ -120,6 +120,48 @@ export function AdminManagement({ currentUser, onPermissionsChanged }: { current
         : 'Status akun belum dapat diubah.');
     } else {
       setNotice(active ? 'Akun Finance diaktifkan.' : 'Akun Finance dinonaktifkan.');
+      await refresh();
+    }
+    setBusyId(null);
+  }
+
+  async function setRole(userId: string, role: AccessRole) {
+    if (!supabase || busyId) return;
+    setBusyId(userId);
+    setError('');
+    setNotice('');
+    const { error: roleError } = await supabase.rpc('set_admin_account_role', {
+      p_auth_user_id: userId,
+      p_role: role,
+    });
+    if (roleError) {
+      setError(roleError.message.includes('Super Admin pengganti')
+        ? 'Aktifkan akun Super Admin pengganti terlebih dahulu.'
+        : roleError.message.includes('Role akun sendiri')
+          ? 'Role akun yang sedang digunakan tidak dapat diubah.'
+          : 'Role akun belum dapat diubah. Pastikan migration manajemen pengguna sudah dijalankan.');
+    } else {
+      setNotice(`Role akun berhasil diubah menjadi ${role === 'finance' ? 'Finance' : 'Super Admin'}.`);
+      await refresh();
+      onPermissionsChanged?.();
+    }
+    setBusyId(null);
+  }
+
+  async function deleteAdmin(account: AdminAccount) {
+    if (!supabase || busyId || account.auth_user_id === identity) return;
+    const label = account.display_name || account.email;
+    if (!window.confirm(`Hapus akun ${label} (${account.email})? Akun Auth dan akses dashboard akan dihapus. Data karyawan dan riwayat bot tetap tersimpan.`)) return;
+    setBusyId(account.auth_user_id);
+    setError('');
+    setNotice('');
+    const { data, error: invokeError } = await supabase.functions.invoke('admin-user-management', {
+      body: { action: 'delete', auth_user_id: account.auth_user_id },
+    });
+    if (invokeError || data?.error) {
+      setError(data?.error ?? 'Akun belum dapat dihapus. Pastikan Edge Function admin-user-management sudah di-deploy.');
+    } else {
+      setNotice(`Akun ${label} berhasil dihapus.`);
       await refresh();
     }
     setBusyId(null);
@@ -253,7 +295,7 @@ export function AdminManagement({ currentUser, onPermissionsChanged }: { current
           </div>
           <div className="admin-table-wrap">
             <table className="admin-table">
-              <thead><tr><th>Admin</th><th>Role</th><th>Status</th><th>Terakhir login</th></tr></thead>
+              <thead><tr><th>Admin</th><th>Role</th><th>Status</th><th>Terakhir login</th><th>Aksi</th></tr></thead>
               <tbody>
                 {admins.map((account) => {
                   const request = requestByUser.get(account.auth_user_id);
@@ -262,12 +304,13 @@ export function AdminManagement({ currentUser, onPermissionsChanged }: { current
                   const roleLabel = protectedRole ? 'Super Admin' : 'Finance';
                   return <tr key={account.auth_user_id}>
                     <td data-label="Akun"><strong>{request?.full_name ?? account.display_name ?? (self ? currentUser?.name ?? 'Akun Super Admin' : 'Admin terdaftar')}</strong><small>{request?.email ?? account.email ?? (self ? currentUser?.email ?? 'Akun Anda' : 'Email tidak tersedia')}</small></td>
-                    <td data-label="Role"><span className={`admin-role ${protectedRole ? 'super' : ''}`}><ShieldCheck size={14} /> {roleLabel}</span></td>
+                    <td data-label="Role"><select aria-label={`Role ${request?.full_name ?? account.display_name ?? account.email}`} value={account.role} disabled={self || !!busyId} onChange={(event) => void setRole(account.auth_user_id, event.target.value as AccessRole)}><option value="finance">Finance</option><option value="super_admin">Super Admin</option></select>{self && <small className="admin-role-current"><ShieldCheck size={13} /> {roleLabel} saat ini</small>}</td>
                     <td data-label="Status">{protectedRole ? <span className="admin-status protected">Dilindungi</span> : <select aria-label={`Status ${request?.full_name ?? account.auth_user_id}`} value={account.active ? 'active' : 'inactive'} disabled={self || !!busyId} onChange={(event) => void setActive(account.auth_user_id, event.target.value === 'active')}><option value="active">Aktif</option><option value="inactive">Nonaktif</option></select>}</td>
                     <td data-label="Login terakhir">{account.last_login_at ? formatDate(account.last_login_at) : 'Belum pernah'}</td>
+                    <td data-label="Aksi">{self ? <span className="admin-status protected">Akun ini</span> : <Button variant="danger" disabled={!!busyId} onClick={() => void deleteAdmin(account)}><Trash2 size={15} /> {busyId === account.auth_user_id ? 'Menghapus…' : 'Hapus'}</Button>}</td>
                   </tr>;
                 })}
-                {admins.length === 0 && <tr><td colSpan={4}><EmptyState title="Belum ada admin" description="Bootstrap Super Admin dijalankan melalui SQL satu kali." /></td></tr>}
+                {admins.length === 0 && <tr><td colSpan={5}><EmptyState title="Belum ada admin" description="Bootstrap Super Admin dijalankan melalui SQL satu kali." /></td></tr>}
               </tbody>
             </table>
           </div>

@@ -2,7 +2,7 @@
 import { ThemeToggle } from '@/components/theme-toggle';
 import { FinanceIllustration } from '@/components/finance-illustration';
 import { CompanyLogo } from '@/components/company-logo';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -13,7 +13,7 @@ import { supabase } from '@/lib/supabase/client';
 
 const schema = z.object({
   email: z.email('Masukkan alamat email yang valid.'),
-  password: z.string().min(8, 'Kata sandi minimal 8 karakter.'),
+  password: z.string().optional().refine((value) => !value || value.length >= 8, 'Kata sandi minimal 8 karakter.'),
   passwordConfirmation: z.string().optional(),
   fullName: z.string().optional(),
   whatsapp: z.string().optional(),
@@ -31,7 +31,7 @@ function duplicateRegistrationMessage(result: {
     return 'Email sudah terdaftar. Gunakan email lain atau hubungi admin.';
   }
   if (result?.whatsapp_used) {
-    return 'Nomor WhatsApp sudah terdaftar. Gunakan nomor lain atau hubungi admin.';
+    return 'Nomor WhatsApp sudah terhubung ke akun aplikasi lain. Masuk dengan akun tersebut atau hubungi Super Admin.';
   }
   return null;
 }
@@ -43,10 +43,11 @@ export function Login({
   onEnter: () => void;
   notice?: string;
 }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'reset'>('login');
   const [visible, setVisible] = useState(false);
   const [authError, setAuthError] = useState('');
   const [registrationMessage, setRegistrationMessage] = useState('');
+  const [resetCooldown, setResetCooldown] = useState(0);
   const {
     register,
     handleSubmit,
@@ -58,7 +59,24 @@ export function Login({
     defaultValues: { email: '', password: '', passwordConfirmation: '' },
   });
 
-  function changeMode(nextMode: 'login' | 'register') {
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const authLinkType = hash.get('type');
+    if (query.get('mode') === 'reset' || authLinkType === 'recovery' || authLinkType === 'invite') {
+      // The Supabase link is read once after hydration so SSR markup stays identical.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setMode('reset');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (resetCooldown <= 0) return;
+    const timer = window.setTimeout(() => setResetCooldown((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resetCooldown]);
+
+  function changeMode(nextMode: 'login' | 'register' | 'forgot' | 'reset') {
     setMode(nextMode);
     setAuthError('');
     setRegistrationMessage('');
@@ -100,13 +118,17 @@ export function Login({
               <UserPlus size={25} />
             )}
           </span>
-          <h2>{mode === 'login' ? 'Selamat datang kembali' : 'Buat akun'}</h2>
+          <h2>{mode === 'login' ? 'Selamat datang kembali' : mode === 'register' ? 'Buat akun' : mode === 'forgot' ? 'Atur kata sandi' : 'Buat kata sandi baru'}</h2>
           <p>
             {mode === 'login'
               ? 'Masuk ke ruang kerja Finance Anda.'
-              : 'Daftarkan email untuk membuat akun PJD.'}
+              : mode === 'register'
+                ? 'Daftarkan email untuk membuat akun PJD.'
+                : mode === 'forgot'
+                  ? 'Kami akan mengirim tautan aman ke email Anda.'
+                  : 'Tautan undangan atau pemulihan Anda siap digunakan.'}
           </p>
-          <div className="auth-mode-switch" aria-label="Pilih akses">
+          {(mode === 'login' || mode === 'register') && <div className="auth-mode-switch" aria-label="Pilih akses">
             <button
               type="button"
               aria-label="Tampilkan formulir masuk"
@@ -122,7 +144,7 @@ export function Login({
             >
               Daftar
             </button>
-          </div>
+          </div>}
           {mode === 'register' && (
             <div className="info-banner">
               Pendaftaran memerlukan persetujuan admin. Akun akan aktif
@@ -149,7 +171,51 @@ export function Login({
                 return;
               }
               try {
+                if (mode === 'forgot') {
+                  const { error } = await supabase.auth.resetPasswordForEmail(
+                    values.email.trim(),
+                    { redirectTo: `${window.location.origin}/login?mode=reset` },
+                  );
+                  if (error) {
+                    const errorText = `${error.message} ${error.status ?? ''}`.toLowerCase();
+                    if (error.status === 429 || /rate.?limit|too many requests/.test(errorText)) {
+                      setAuthError('Permintaan email terlalu sering. Tunggu satu menit sebelum mencoba lagi.');
+                    } else if (/redirect|url.*not allowed|not allowed.*url/.test(errorText)) {
+                      setAuthError('Alamat tujuan tautan reset belum diizinkan di konfigurasi URL Supabase Auth. Minta admin menambahkan alamat dashboard ini.');
+                    } else {
+                      setAuthError('Supabase gagal mengirim email reset. Coba lagi nanti atau minta admin memeriksa konfigurasi email.');
+                    }
+                    return;
+                  }
+                  setResetCooldown(60);
+                  setRegistrationMessage('Jika email terdaftar, tautan untuk membuat kata sandi sudah dikirim. Periksa kotak masuk dan folder Spam.');
+                  return;
+                }
+                if (mode === 'reset') {
+                  if (!values.password || values.password.length < 8) {
+                    setError('password', { type: 'validate', message: 'Kata sandi minimal 8 karakter.' });
+                    return;
+                  }
+                  if (values.password !== values.passwordConfirmation) {
+                    setError('passwordConfirmation', { type: 'validate', message: 'Konfirmasi kata sandi belum sama.' });
+                    return;
+                  }
+                  const { error } = await supabase.auth.updateUser({ password: values.password });
+                  if (error) {
+                    setAuthError('Tautan sudah kedaluwarsa atau tidak valid. Minta tautan kata sandi baru.');
+                    return;
+                  }
+                  await supabase.auth.signOut({ scope: 'local' });
+                  window.history.replaceState(null, '', '/login');
+                  setRegistrationMessage('Kata sandi berhasil dibuat. Silakan masuk dengan email dan kata sandi baru.');
+                  setMode('login');
+                  return;
+                }
                 if (mode === 'register') {
+                  if (!values.password || values.password.length < 8) {
+                    setError('password', { type: 'validate', message: 'Kata sandi minimal 8 karakter.' });
+                    return;
+                  }
                   if (values.password !== values.passwordConfirmation) {
                     setError('passwordConfirmation', {
                       type: 'validate',
@@ -172,7 +238,7 @@ export function Login({
                     { p_email: values.email.trim(), p_wa_number: whatsapp },
                   );
                   if (duplicateCheckError) {
-                    setAuthError('Pemeriksaan pendaftaran belum siap. Pastikan migration 202611200002, 202611200003, dan 202611200004 sudah dijalankan di Supabase SQL Editor.');
+                    setAuthError('Pemeriksaan pendaftaran belum siap. Jalankan migration 202611260005 di project Supabase yang sama dengan web.');
                     return;
                   }
                   const duplicateResult = Array.isArray(duplicateRows)
@@ -198,14 +264,22 @@ export function Login({
                     const latestDuplicateResult = Array.isArray(latestDuplicateRows)
                       ? latestDuplicateRows[0]
                       : latestDuplicateRows;
-                    const databaseSetupError = error.message.toLowerCase().includes('database error saving new user');
+                    const errorText = error.message.toLowerCase();
+                    const errorCode = error.code?.toLowerCase() ?? '';
+                    const databaseSetupError = /database error (saving|creating) new user/.test(errorText);
+                    const emailRateLimited = error.status === 429 || errorCode.includes('rate') || errorText.includes('rate limit');
+                    const confirmationEmailError = /confirmation email|error sending email|smtp|email provider/.test(errorText);
                     setAuthError(
                       duplicateRegistrationMessage(latestDuplicateResult) ??
-                        (error.message.toLowerCase().includes('already registered')
-                          ? 'Email sudah terdaftar. Gunakan email lain atau hubungi admin.'
-                          : databaseSetupError
-                            ? 'Database menolak data pendaftaran. Pastikan migration 202611200002, 202611200003, dan 202611200004 sudah dijalankan di Supabase SQL Editor.'
-                            : 'Pendaftaran tidak dapat diproses. Periksa data lalu coba lagi atau hubungi admin.'),
+                        (errorText.includes('already registered') || ['user_already_exists', 'email_exists', 'user_exists'].includes(errorCode)
+                          ? 'Email sudah terdaftar. Kembali ke Masuk atau gunakan Atur kata sandi untuk akun yang sudah ada.'
+                          : emailRateLimited
+                            ? 'Terlalu banyak permintaan pendaftaran atau email. Tunggu beberapa menit sebelum mencoba lagi.'
+                            : confirmationEmailError
+                              ? 'Akun belum dapat dibuat karena email konfirmasi gagal dikirim. Periksa konfigurasi email Auth Supabase atau hubungi Super Admin.'
+                              : databaseSetupError
+                            ? 'Supabase menolak pembuatan akun. Jika email ini sudah pernah diundang, kembali ke Masuk dan gunakan Atur kata sandi. Untuk pendaftar baru, pastikan migration 202611260005 sudah dijalankan pada project Supabase yang sama dengan web.'
+                            : `Supabase menolak pendaftaran (HTTP ${error.status ?? 'tidak diketahui'}${errorCode ? `, kode ${errorCode}` : ''}). Jika email ini sudah pernah diundang, kembali ke Masuk dan gunakan Atur kata sandi. Jika belum, kirim kode ini ke Super Admin.`),
                     );
                     return;
                   }
@@ -230,6 +304,11 @@ export function Login({
                       ? 'Permintaan akses terkirim. Admin akan meninjau pendaftaran Anda sebelum akun dapat digunakan.'
                       : 'Permintaan akses terkirim. Admin akan meninjau pendaftaran Anda; akun baru dapat digunakan setelah disetujui.',
                   );
+                  return;
+                }
+
+                if (!values.password) {
+                  setError('password', { type: 'validate', message: 'Masukkan kata sandi Anda.' });
                   return;
                 }
 
@@ -332,7 +411,7 @@ export function Login({
                 {errors.whatsapp && <small id="whatsapp-error" className="form-error">{errors.whatsapp.message}</small>}
               </label>
             )}
-            <label className="form-field">
+            {mode !== 'forgot' && <label className="form-field">
               Kata sandi
               <span className="password-wrap">
                 <input
@@ -342,7 +421,7 @@ export function Login({
                   }
                   placeholder="Minimal 8 karakter"
                   {...register('password')}
-                  required={mode === 'register'}
+                  required={mode === 'register' || mode === 'reset'}
                   aria-invalid={!!errors.password}
                   aria-describedby="password-error"
                 />
@@ -361,8 +440,8 @@ export function Login({
                   {errors.password.message}
                 </small>
               )}
-            </label>
-            {mode === 'register' && (
+            </label>}
+            {(mode === 'register' || mode === 'reset') && (
               <label className="form-field">
                 Konfirmasi kata sandi
                 <input
@@ -394,7 +473,7 @@ export function Login({
                 {registrationMessage}
               </p>
             )}
-            {registrationMessage && (
+            {registrationMessage && mode === 'register' && (
               <button
                 type="button"
                 className="auth-back-to-login"
@@ -406,7 +485,7 @@ export function Login({
             <Button
               className="full-width"
               variant="primary"
-              disabled={isSubmitting}
+              disabled={isSubmitting || (mode === 'forgot' && resetCooldown > 0)}
               aria-busy={isSubmitting}
               type="submit"
             >
@@ -414,14 +493,32 @@ export function Login({
                 ? 'Memproses…'
                 : mode === 'login'
                   ? 'Masuk'
-                  : 'Buat akun'}{' '}
+                  : mode === 'register'
+                    ? 'Buat akun'
+                : mode === 'forgot'
+                      ? resetCooldown > 0
+                        ? `Tautan terkirim · ${resetCooldown} dtk`
+                        : registrationMessage
+                          ? 'Kirim ulang tautan'
+                          : 'Kirim tautan'
+                      : 'Simpan kata sandi'}{' '}
               {!isSubmitting && <ArrowRight size={17} />}
             </Button>
+            {mode === 'login' && (
+              <button type="button" className="auth-back-to-login" onClick={() => changeMode('forgot')}>
+                Lupa atau belum punya kata sandi?
+              </button>
+            )}
+            {(mode === 'forgot' || mode === 'reset') && (
+              <button type="button" className="auth-back-to-login" onClick={() => changeMode('login')}>
+                Kembali ke masuk
+              </button>
+            )}
           </form>
-          <p className="login-footnote">
+          {mode === 'register' && <p className="login-footnote">
             Pendaftaran publik aktif; akses dashboard diberikan setelah
             persetujuan admin.
-          </p>
+          </p>}
         </div>
       </section>
     </main>

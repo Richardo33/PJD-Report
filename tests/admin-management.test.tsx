@@ -46,7 +46,12 @@ describe('Manajemen admin', () => {
       auth_user_id: 'root-user', role: 'super_admin', active: true,
       created_at: '2026-11-19T01:00:00Z', last_login_at: null,
       display_name: 'Admin Utama', email: 'root@example.test',
+    }, {
+      auth_user_id: 'other-super-user', role: 'super_admin', active: true,
+      created_at: '2026-11-20T01:00:00Z', last_login_at: null,
+      display_name: 'Super Admin Lain', email: 'other-root@example.test',
     }];
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
 
   it('menampilkan data pendaftar dan mengirim persetujuan lewat Edge Function tepercaya', async () => {
@@ -75,5 +80,25 @@ describe('Manajemen admin', () => {
     state.requests[0].status = 'rejected';
     render(<AdminManagement currentUser={null} />);
     expect(await screen.findByRole('button', { name: 'Ulangi hapus Auth' })).toBeInTheDocument();
+  });
+
+  it('mengizinkan Super Admin mengubah role pengguna lain dan menghapus Super Admin lain', async () => {
+    state.rpc.mockResolvedValue({ error: null });
+    state.invoke.mockResolvedValue({ data: { ok: true }, error: null });
+    render(<AdminManagement currentUser={null} />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Daftar pengguna/ }));
+
+    const roleSelector = await screen.findByRole('combobox', { name: 'Role Super Admin Lain' });
+    fireEvent.change(roleSelector, { target: { value: 'finance' } });
+    await waitFor(() => expect(state.rpc).toHaveBeenCalledWith('set_admin_account_role', {
+      p_auth_user_id: 'other-super-user', p_role: 'finance',
+    }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hapus' }));
+    await waitFor(() => expect(state.invoke).toHaveBeenCalledWith('admin-user-management', {
+      body: { action: 'delete', auth_user_id: 'other-super-user' },
+    }));
+    expect(window.confirm).toHaveBeenCalled();
+    expect(screen.getByText('Akun ini')).toBeInTheDocument();
   });
 });

@@ -48,11 +48,14 @@ function DocumentStageCard({
           <p>{url ? 'Dokumen dari bot siap dibuka.' : document?.mirrorError || description}</p>
         </div>
       </div>
-      {actors.length > 0 && (
-        <ul className="document-stage-actors">
-          {actors.map((actor) => <li key={actor}>{actor}</li>)}
-        </ul>
-      )}
+      <div className="document-stage-history">
+        <span className="document-stage-history-label">Riwayat</span>
+        {actors.length > 0 ? (
+          <ul className="document-stage-actors">
+            {actors.map((actor) => <li key={actor}>{actor}</li>)}
+          </ul>
+        ) : <p className="document-stage-no-history">Belum ada riwayat status.</p>}
+      </div>
       {url && downloadAllowed ? (
         <a className="button button-secondary document-stage-link" href={url} target="_blank" rel="noreferrer">
           Buka dokumen {label} <ExternalLink size={15} />

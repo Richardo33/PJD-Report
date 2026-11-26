@@ -31,6 +31,13 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 }
 function text(value: unknown) { return typeof value === 'string' ? value.trim() : ''; }
+function normalizeBotPhone(value: unknown) {
+  let digits = String(value ?? '').replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith('0')) digits = `62${digits.slice(1)}`;
+  else if (digits.startsWith('8')) digits = `62${digits}`;
+  return /^62\d{8,13}$/.test(digits) ? digits : null;
+}
 function safeSegment(value: unknown) {
   const segment = text(value);
   if (!segment || segment.length > 100 || /[\u0000-\u001f/\\]/.test(segment)) throw new Error('ID tidak valid.');
@@ -77,10 +84,16 @@ Deno.serve(async (request) => {
   if (!profile?.employee_id) return json({ error: 'Identitas karyawan akun tidak ditemukan.' }, 403);
   const { data: employee } = await service.from('employees').select('wa_number,active').eq('id', profile.employee_id).maybeSingle();
   if (!employee?.active || !employee.wa_number) return json({ error: 'Identitas WhatsApp akun tidak aktif.' }, 403);
+  const actorNumber = normalizeBotPhone(employee.wa_number);
+  if (!actorNumber) return json({ error: 'Nomor WhatsApp akun Finance belum valid. Perbarui nomor di data karyawan lalu sinkronkan kembali.' }, 403);
 
   let path = '';
   let method = 'POST';
   let payload: Body = {};
+  let previousEmployeeWa = '';
+  let nextEmployeeWa = '';
+  let employeeIdForWaChange: string | null = null;
+  let postWriteWarning = '';
   try {
     switch (operation) {
       case 'employee.create': {
@@ -95,11 +108,23 @@ Deno.serve(async (request) => {
         const wa = safeSegment(body.wa_number); const name = text(body.name); const position = text(body.position);
         const role = text(body.role); const golongan = text(body.golongan);
         if (name.length < 1 || name.length > 80 || position.length < 1 || position.length > 80 || !['staff', 'finance', 'direktur'].includes(role) || (golongan && !['Staff', 'Manager', 'Direksi'].includes(golongan))) return json({ error: 'Data karyawan tidak valid.' }, 400);
-        path = `/users/${wa}`; method = 'PATCH'; payload = { name, position, role, ...(golongan ? { golongan } : {}) };
+        const requestedNewWa = text(body.new_wa_number);
+        const newWa = requestedNewWa ? normalizeBotPhone(requestedNewWa) : '';
+        if (requestedNewWa && (!newWa || newWa.length < 8 || newWa.length > 15)) return json({ error: 'Nomor WhatsApp baru tidak valid.' }, 400);
+        if (newWa && newWa !== wa) {
+          const { data: currentEmployee, error: currentError } = await service.from('employees').select('id').eq('wa_number', wa).maybeSingle();
+          const { data: numberOwner, error: ownerError } = await service.from('employees').select('id').eq('wa_number', newWa).maybeSingle();
+          if (currentError || ownerError) return json({ error: 'Identitas atau nomor WhatsApp belum dapat diverifikasi.' }, 502);
+          if (numberOwner && numberOwner.id !== currentEmployee?.id) return json({ error: 'Nomor WhatsApp baru sudah terdaftar pada karyawan lain.' }, 409);
+          employeeIdForWaChange = currentEmployee?.id ?? null;
+          previousEmployeeWa = wa;
+          nextEmployeeWa = newWa;
+        }
+        path = `/users/${wa}`; method = 'PATCH'; payload = { name, position, role, ...(golongan ? { golongan } : {}), ...(nextEmployeeWa ? { wa_number: nextEmployeeWa } : {}) };
         break;
       }
       case 'employee.delete':
-        if (text(body.wa_number).replace(/[\s()+-]/g, '') === employee.wa_number) return json({ error: 'Anda tidak dapat menghapus identitas WhatsApp akun sendiri.' }, 400);
+        if (normalizeBotPhone(body.wa_number) === actorNumber) return json({ error: 'Anda tidak dapat menghapus identitas WhatsApp akun sendiri.' }, 400);
         path = `/users/${safeSegment(body.wa_number)}`; method = 'DELETE';
         break;
       case 'pjd.decision': {
@@ -132,7 +157,7 @@ Deno.serve(async (request) => {
       method,
       headers: {
         'X-API-Key': botKey,
-        'X-Actor': employee.wa_number,
+        'X-Actor': actorNumber,
         'X-Actor-Role': account.role,
         Accept: 'application/json',
         ...(method !== 'DELETE' ? { 'Content-Type': 'application/json' } : {}),
@@ -146,8 +171,26 @@ Deno.serve(async (request) => {
   let result: unknown = null;
   try { result = responseText ? JSON.parse(responseText) : null; } catch { result = { message: responseText.slice(0, 240) }; }
   if (!response.ok) {
-    const detail = result && typeof result === 'object' ? (result as Body).error ?? (result as Body).message : null;
-    return json({ error: typeof detail === 'string' ? detail : `API bot merespons HTTP ${response.status}.`, code: result && typeof result === 'object' ? (result as Body).code : undefined }, response.status);
+    const errorBody = result && typeof result === 'object' ? result as Body : {};
+    const nestedError = errorBody.error && typeof errorBody.error === 'object'
+      ? errorBody.error as Body
+      : null;
+    const detail = typeof errorBody.error === 'string'
+      ? errorBody.error
+      : nestedError?.message ?? errorBody.message ?? errorBody.detail;
+    const message = typeof detail === 'string' && detail.trim()
+      ? detail.trim()
+      : `API bot merespons HTTP ${response.status} tanpa rincian. Periksa log Edge Function bot-data-write dan pastikan versi Edge Function serta Web API bot terbaru sudah terpasang.`;
+    const code = nestedError?.code ?? errorBody.code;
+    return json({ error: message, ...(typeof code === 'string' ? { code } : {}) }, response.status);
+  }
+  if (operation === 'employee.update' && nextEmployeeWa) {
+    if (employeeIdForWaChange) {
+      const { error: employeeError } = await service.from('employees').update({ wa_number: nextEmployeeWa }).eq('id', employeeIdForWaChange);
+      if (employeeError) return json({ error: 'Nomor sudah diganti di bot, tetapi identitas Supabase gagal diperbarui. Hubungi administrator sebelum perubahan lain.' }, 502);
+    }
+    const { error: mirrorError } = await service.from('bot_api_records').delete().eq('entity', 'user').eq('external_id', previousEmployeeWa);
+    if (mirrorError) postWriteWarning = 'Nomor sudah diganti. Mirror lama belum dibersihkan; jalankan Sinkronkan bot.';
   }
   if (operation === 'employee.delete') {
     const { error } = await service.from('bot_api_records').delete().eq('entity', 'user').eq('external_id', text(body.wa_number));
@@ -157,6 +200,6 @@ Deno.serve(async (request) => {
   const { error: cursorError } = await service.from('bot_api_sync_state').upsert({
     resource, cursor: null, pending_cursor: null, next_page: 1, synced_at: new Date().toISOString(),
   }, { onConflict: 'resource' });
-  if (cursorError) return json({ ok: true, operation, data: result, warning: 'Perubahan sudah tersimpan di bot. Jalankan sinkronisasi bot untuk memperbarui mirror.' });
-  return json({ ok: true, operation, data: result });
+  if (cursorError) return json({ ok: true, operation, data: result, warning: postWriteWarning || 'Perubahan sudah tersimpan di bot. Jalankan sinkronisasi bot untuk memperbarui mirror.' });
+  return json({ ok: true, operation, data: result, ...(postWriteWarning ? { warning: postWriteWarning } : {}) });
 });

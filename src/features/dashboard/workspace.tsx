@@ -36,6 +36,12 @@ import type {
   Section,
   RequestStatus,
 } from '@/types/finance';
+
+function isPasswordSetupRoute() {
+  const query = new URLSearchParams(window.location.search);
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  return query.get('mode') === 'reset' || ['recovery', 'invite'].includes(hash.get('type') ?? '');
+}
 const SecondaryViews = dynamic(
   () => import('./secondary-views').then((m) => m.SecondaryViews),
   {
@@ -87,6 +93,12 @@ export function Workspace({
       const version = ++generation;
       lastRefreshAt.current = Date.now();
       try {
+        if (isPasswordSetupRoute()) {
+          setAuthenticated(false);
+          setDataReady(false);
+          setAuthReady(true);
+          return;
+        }
         const { data: identity, error: authError } =
           await client.auth.getUser();
         if (!alive || version !== generation) return;
@@ -179,7 +191,7 @@ export function Workspace({
         // Supabase can emit SIGNED_IN again when a tab regains focus; preserve
         // deep links (including an open request detail) in that case.
         const pathname = window.location.pathname;
-        if (pathname === '/' || pathname === '/login' || pathname === '/dashboard') {
+        if (!isPasswordSetupRoute() && (pathname === '/' || pathname === '/login' || pathname === '/dashboard')) {
           setSection('overview');
           window.history.replaceState(null, '', '/overview');
         }

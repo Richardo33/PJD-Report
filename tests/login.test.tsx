@@ -1,6 +1,6 @@
 ﻿import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const { signIn, signUp, signOut, getUser, profileLookup, employeeLookup, rpc } =
+const { signIn, signUp, signOut, getUser, profileLookup, employeeLookup, rpc, resetPasswordForEmail, updateUser } =
   vi.hoisted(() => ({
     signIn: vi.fn(),
     signUp: vi.fn(),
@@ -9,6 +9,8 @@ const { signIn, signUp, signOut, getUser, profileLookup, employeeLookup, rpc } =
     profileLookup: vi.fn(),
     employeeLookup: vi.fn(),
     rpc: vi.fn(),
+    resetPasswordForEmail: vi.fn(),
+    updateUser: vi.fn(),
   }));
 vi.mock('@/lib/supabase/client', () => ({
   supabase: {
@@ -17,6 +19,8 @@ vi.mock('@/lib/supabase/client', () => ({
       signUp,
       signOut,
       getUser,
+      resetPasswordForEmail,
+      updateUser,
     },
     rpc,
     from: vi.fn((table: string) => ({
@@ -35,6 +39,9 @@ describe('Login Supabase', () => {
     signIn.mockReset();
     signUp.mockReset();
     signOut.mockReset();
+    resetPasswordForEmail.mockReset().mockResolvedValue({ error: null });
+    updateUser.mockReset().mockResolvedValue({ error: null });
+    window.history.replaceState(null, '', '/login');
     getUser.mockReset();
     profileLookup.mockReset();
     employeeLookup.mockReset();
@@ -67,6 +74,30 @@ describe('Login Supabase', () => {
       await screen.findByText('Masukkan alamat email yang valid.'),
     ).toBeInTheDocument();
     expect(signIn).not.toHaveBeenCalled();
+  });
+  it('mengirim email pemulihan saat pengguna belum memiliki kata sandi', async () => {
+    render(<Login onEnter={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Lupa atau belum punya kata sandi?' }));
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'alvin@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kirim tautan' }));
+    await waitFor(() => expect(resetPasswordForEmail).toHaveBeenCalledWith(
+      'alvin@example.com',
+      { redirectTo: `${window.location.origin}/login?mode=reset` },
+    ));
+    expect(await screen.findByRole('status')).toHaveTextContent('tautan untuk membuat kata sandi sudah dikirim');
+  });
+
+  it('mengubah password melalui tautan pemulihan dan kembali ke layar masuk', async () => {
+    window.history.replaceState(null, '', '/login?mode=reset');
+    render(<Login onEnter={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: 'Buat kata sandi baru' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'alvin@example.com' } });
+    fireEvent.change(screen.getByLabelText('Kata sandi'), { target: { value: 'secure-password' } });
+    fireEvent.change(screen.getByLabelText('Konfirmasi kata sandi'), { target: { value: 'secure-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan kata sandi' }));
+    await waitFor(() => expect(updateUser).toHaveBeenCalledWith({ password: 'secure-password' }));
+    expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(await screen.findByRole('status')).toHaveTextContent('Kata sandi berhasil dibuat');
   });
   it('form registrasi hanya meminta lima data wajib dan tidak meminta jabatan atau departemen', () => {
     render(<Login onEnter={vi.fn()} />);
@@ -285,7 +316,7 @@ describe('Login Supabase', () => {
     fireEvent.change(screen.getByLabelText('Kata sandi'), { target: { value: 'password-valid' } });
     fireEvent.change(screen.getByLabelText('Konfirmasi kata sandi'), { target: { value: 'password-valid' } });
     fireEvent.click(screen.getByRole('button', { name: 'Buat akun' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Nomor WhatsApp sudah terdaftar.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nomor WhatsApp sudah terhubung ke akun aplikasi lain.');
     expect(screen.getByRole('alert')).not.toHaveTextContent('email sudah');
     expect(signUp).not.toHaveBeenCalled();
   });
@@ -312,7 +343,7 @@ describe('Login Supabase', () => {
     fireEvent.change(screen.getByLabelText('Kata sandi'), { target: { value: 'password-valid' } });
     fireEvent.change(screen.getByLabelText('Konfirmasi kata sandi'), { target: { value: 'password-valid' } });
     fireEvent.click(screen.getByRole('button', { name: 'Buat akun' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('202611200004');
+    expect(await screen.findByRole('alert')).toHaveTextContent('202611260005');
     expect(signUp).not.toHaveBeenCalled();
   });
 
@@ -325,8 +356,22 @@ describe('Login Supabase', () => {
     fireEvent.change(screen.getByLabelText('Kata sandi'), { target: { value: 'password-valid' } });
     fireEvent.change(screen.getByLabelText('Konfirmasi kata sandi'), { target: { value: 'password-valid' } });
     fireEvent.click(screen.getByRole('button', { name: 'Buat akun' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Database menolak data pendaftaran');
-    expect(screen.getByRole('alert')).toHaveTextContent('202611200002');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Supabase menolak pembuatan akun');
+    expect(screen.getByRole('alert')).toHaveTextContent('202611260005');
+  });
+
+  it('menjelaskan pembatasan kirim email dari Supabase Auth', async () => {
+    signUp.mockResolvedValue({ data: { session: null, user: null }, error: {
+      message: 'Email rate limit exceeded', status: 429, code: 'over_email_send_rate_limit',
+    } });
+    render(<Login onEnter={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Daftar' }));
+    fillRegistrationProfile();
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'hinata@example.test' } });
+    fireEvent.change(screen.getByLabelText('Kata sandi'), { target: { value: 'password-valid' } });
+    fireEvent.change(screen.getByLabelText('Konfirmasi kata sandi'), { target: { value: 'password-valid' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Buat akun' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Terlalu banyak permintaan pendaftaran atau email.');
   });
 
   it('menampilkan status menunggu persetujuan ketika signup tidak memberi sesi', async () => {
@@ -372,7 +417,7 @@ describe('Login Supabase', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Buat akun' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Email sudah terdaftar. Gunakan email lain atau hubungi admin.',
+      'Email sudah terdaftar. Kembali ke Masuk atau gunakan Atur kata sandi untuk akun yang sudah ada.',
     );
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });

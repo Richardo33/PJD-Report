@@ -26,8 +26,7 @@ export function EmployeeDirectory({
 }) {
   const [addOpen, setAddOpen] = useState(false);
   const [selected, setSelected] = useState<Employee | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileMode, setProfileMode] = useState<'view' | 'edit' | 'delete'>('view');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -73,6 +72,7 @@ export function EmployeeDirectory({
       !supabase ||
       !selected ||
       busy ||
+      profileMode !== 'delete' ||
       !canDelete ||
       selected.whatsapp === currentEmployeeWhatsapp
     )
@@ -88,7 +88,7 @@ export function EmployeeDirectory({
         return;
       }
       setSelected(null);
-      setConfirming(false);
+      setProfileMode('view');
       notify('Karyawan dihapus dari database bot.');
       onChanged();
     } catch {
@@ -100,29 +100,38 @@ export function EmployeeDirectory({
 
   async function updateProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !selected || busy || !canEditProfile) return;
+    if (!supabase || !selected || busy || profileMode !== 'edit' || !canEditProfile) return;
     const data = new FormData(event.currentTarget);
     const name = String(data.get('name') ?? '').trim();
     const position = String(data.get('position') ?? '').trim();
     const role = String(data.get('role') ?? 'staff');
     const golongan = String(data.get('golongan') ?? '').trim();
+    let whatsapp = String(data.get('whatsapp') ?? '').replace(/[\s()+-]/g, '');
+    if (whatsapp.startsWith('0')) whatsapp = `62${whatsapp.slice(1)}`;
+    if (whatsapp.startsWith('+')) whatsapp = whatsapp.slice(1);
     if (!name || name.length > 80 || !position || position.length > 80 || !['staff', 'finance', 'direktur'].includes(role)) {
       setError('Nama, jabatan, atau role tidak valid.');
+      return;
+    }
+    if (!/^[1-9]\d{7,14}$/.test(whatsapp)) {
+      setError('Nomor WhatsApp tidak valid. Gunakan format 08, 62, atau +62.');
       return;
     }
     setBusy(true);
     setError('');
     try {
       const { data: result, error: failure } = await supabase.functions.invoke('bot-data-write', {
-        body: { operation: 'employee.update', wa_number: selected.whatsapp, name, position, role, golongan },
+        body: { operation: 'employee.update', wa_number: selected.whatsapp, new_wa_number: whatsapp, name, position, role, golongan },
       });
       if (failure || result?.error) {
         setError(result?.error ? explainUnavailableServer(result.error) : await getFunctionErrorMessage(failure));
         return;
       }
-      setSelected({ ...selected, name, position, role, golongan });
-      setEditingProfile(false);
-      notify('Data karyawan diperbarui di database bot. Supabase sedang disinkronkan.');
+      setSelected({ ...selected, name, position, role, golongan, whatsapp });
+      setProfileMode('view');
+      notify(whatsapp === selected.whatsapp
+        ? 'Data karyawan diperbarui di database bot. Supabase sedang disinkronkan.'
+        : 'Nomor WhatsApp dan data karyawan diperbarui. Riwayat tetap terhubung ke identitas baru.');
       onChanged();
     } catch {
       setError('Tidak dapat menghubungi Supabase. Silakan coba lagi.');
@@ -168,8 +177,7 @@ export function EmployeeDirectory({
               className="employee-card"
               onClick={() => {
                 setError('');
-                setConfirming(false);
-                setEditingProfile(false);
+                setProfileMode('view');
                 setSelected(employee);
               }}
               aria-label={`Lihat profil ${employee.name}`}
@@ -252,7 +260,7 @@ export function EmployeeDirectory({
         onOpenChange={(open) => {
           if (!open && !busy) {
             setSelected(null);
-            setConfirming(false);
+            setProfileMode('view');
             setError('');
           }
         }}
@@ -261,7 +269,7 @@ export function EmployeeDirectory({
       >
         {selected && (
           <>
-            <dl className="account-profile-details">
+            {profileMode === 'view' && <dl className="account-profile-details">
               <div>
                 <dt>Nama</dt>
                 <dd>{selected.name}</dd>
@@ -282,61 +290,42 @@ export function EmployeeDirectory({
                 <dt>Peran</dt>
                 <dd>{selected.role}</dd>
               </div>
-            </dl>
-            {canEditProfile && (editingProfile ? (
+            </dl>}
+            {canEditProfile && profileMode === 'edit' && (
               <form className="employee-profile-edit" onSubmit={updateProfile}>
                 <label className="form-field">Nama lengkap<input name="name" defaultValue={selected.name} maxLength={80} required /></label>
                 <label className="form-field">
                   Jabatan
                   <input name="position" defaultValue={selected.position} maxLength={80} required />
                 </label>
+                <label className="form-field">Nomor WhatsApp<input name="whatsapp" type="tel" inputMode="tel" autoComplete="tel" defaultValue={selected.whatsapp} maxLength={24} required /></label>
                 <label className="form-field">Role bot<select name="role" defaultValue={selected.role}><option value="staff">Staff</option><option value="finance">Finance</option><option value="direktur">Direktur</option></select></label>
                 <label className="form-field">Golongan<select name="golongan" defaultValue={selected.golongan ?? ''}><option value="">Belum ditentukan</option><option>Staff</option><option>Manager</option><option>Direksi</option></select></label>
+                <p className="muted">Nomor baru harus belum dipakai karyawan lain. Riwayat perjalanan, reimburse, dan tautan Telegram akan mengikuti nomor baru.</p>
                 <div className="dialog-actions">
-                  <Button type="button" disabled={busy} onClick={() => setEditingProfile(false)}>Batal</Button>
+                  <Button type="button" disabled={busy} onClick={() => { setProfileMode('view'); setError(''); }}>Batal</Button>
                   <Button type="submit" variant="primary" disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan perubahan'}</Button>
                 </div>
               </form>
-            ) : (
-              <div className="employee-actions">
-                <Button onClick={() => setEditingProfile(true)}>Edit data karyawan</Button>
+            )}
+            {profileMode === 'view' && (canEditProfile || (canDelete && selected.whatsapp !== currentEmployeeWhatsapp)) && (
+              <div className="employee-profile-actions">
+                {canEditProfile && <Button disabled={busy} onClick={() => { setError(''); setProfileMode('edit'); }}>Edit data karyawan</Button>}
+                {canDelete && selected.whatsapp !== currentEmployeeWhatsapp && <Button variant="danger" disabled={busy} onClick={() => { setError(''); setProfileMode('delete'); }}>Hapus dari database bot</Button>}
               </div>
-            ))}
-            {canDelete && selected.whatsapp !== currentEmployeeWhatsapp && (
-              <div className="employee-actions">
-                {confirming ? (
-                  <>
-                    <p>
-                      Hapus {selected.name} dari master bot? Penghapusan bersifat permanen.
-                      Jika karyawan masih memiliki riwayat pengajuan atau tautan Telegram, API bot akan menolak penghapusan agar data tidak menjadi yatim.
-                    </p>
-                    <div className="dialog-actions">
-                      <Button
-                        disabled={busy}
-                        onClick={() => setConfirming(false)}
-                      >
-                        Batal
-                      </Button>
-                      <Button
-                        variant="danger"
-                        disabled={busy}
-                        onClick={() => void deactivate()}
-                      >
-                        {busy ? 'Memproses…' : 'Ya, hapus karyawan'}
-                      </Button>
-                    </div>
-                  </>
-                ) : (
-                  <Button
-                    variant="danger"
-                    onClick={() => {
-                      setError('');
-                      setConfirming(true);
-                    }}
-                  >
-                    Hapus dari database bot
+            )}
+            {profileMode === 'delete' && canDelete && selected.whatsapp !== currentEmployeeWhatsapp && (
+              <div className="employee-delete-confirm">
+                <p>
+                  Hapus {selected.name} dari master bot? Penghapusan bersifat permanen.
+                  Jika karyawan masih memiliki riwayat pengajuan atau tautan Telegram, API bot akan menolak penghapusan agar data tidak menjadi yatim.
+                </p>
+                <div className="dialog-actions">
+                  <Button disabled={busy} onClick={() => { setProfileMode('view'); setError(''); }}>Batal</Button>
+                  <Button variant="danger" disabled={busy} onClick={() => void deactivate()}>
+                    {busy ? 'Memproses…' : 'Ya, hapus karyawan'}
                   </Button>
-                )}
+                </div>
               </div>
             )}
             {error && (
