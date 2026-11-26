@@ -2,7 +2,7 @@
 import { ThemeToggle } from '@/components/theme-toggle';
 import { FinanceIllustration } from '@/components/finance-illustration';
 import { CompanyLogo } from '@/components/company-logo';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -48,6 +48,7 @@ export function Login({
   const [authError, setAuthError] = useState('');
   const [registrationMessage, setRegistrationMessage] = useState('');
   const [resetCooldown, setResetCooldown] = useState(0);
+  const submissionInFlight = useRef(false);
   const {
     register,
     handleSubmit,
@@ -163,7 +164,13 @@ export function Login({
           )}
           <form
             className={mode === 'register' ? 'login-register-form' : undefined}
-            onSubmit={handleSubmit(async (values) => {
+            onSubmit={(event) => {
+              if (submissionInFlight.current) {
+                event.preventDefault();
+                return;
+              }
+              submissionInFlight.current = true;
+              void handleSubmit(async (values) => {
               setAuthError('');
               setRegistrationMessage('');
               if (!supabase) {
@@ -257,21 +264,13 @@ export function Login({
                     },
                   });
                   if (error) {
-                    const { data: latestDuplicateRows } = await supabase.rpc(
-                      'check_registration_duplicates',
-                      { p_email: values.email.trim(), p_wa_number: whatsapp },
-                    );
-                    const latestDuplicateResult = Array.isArray(latestDuplicateRows)
-                      ? latestDuplicateRows[0]
-                      : latestDuplicateRows;
                     const errorText = error.message.toLowerCase();
                     const errorCode = error.code?.toLowerCase() ?? '';
                     const databaseSetupError = /database error (saving|creating) new user/.test(errorText);
                     const emailRateLimited = error.status === 429 || errorCode.includes('rate') || errorText.includes('rate limit');
                     const confirmationEmailError = /confirmation email|error sending email|smtp|email provider/.test(errorText);
                     setAuthError(
-                      duplicateRegistrationMessage(latestDuplicateResult) ??
-                        (errorText.includes('already registered') || ['user_already_exists', 'email_exists', 'user_exists'].includes(errorCode)
+                      (errorText.includes('already registered') || ['user_already_exists', 'email_exists', 'user_exists'].includes(errorCode)
                           ? 'Email sudah terdaftar. Kembali ke Masuk atau gunakan Atur kata sandi untuk akun yang sudah ada.'
                           : emailRateLimited
                             ? 'Terlalu banyak permintaan pendaftaran atau email. Tunggu beberapa menit sebelum mencoba lagi.'
@@ -377,7 +376,10 @@ export function Login({
                   'Tidak dapat menghubungi Supabase. Silakan coba lagi.',
                 );
               }
-            })}
+              })(event).finally(() => {
+                submissionInFlight.current = false;
+              });
+            }}
             noValidate
           >
             <label className="form-field">
@@ -442,9 +444,10 @@ export function Login({
               )}
             </label>}
             {(mode === 'register' || mode === 'reset') && (
-              <label className="form-field">
+              <label className="form-field" htmlFor="registration-password-confirmation">
                 Konfirmasi kata sandi
                 <input
+                  id="registration-password-confirmation"
                   type={visible ? 'text' : 'password'}
                   autoComplete="new-password"
                   placeholder="Ulangi kata sandi"

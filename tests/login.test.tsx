@@ -108,6 +108,15 @@ describe('Login Supabase', () => {
     expect(screen.queryByLabelText('Jabatan')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Departemen (opsional)')).not.toBeInTheDocument();
   });
+  it('label konfirmasi kata sandi terhubung langsung ke input yang bisa diedit', () => {
+    render(<Login onEnter={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Daftar' }));
+    const confirmation = screen.getByLabelText('Konfirmasi kata sandi');
+    expect(confirmation).toHaveAttribute('id', 'registration-password-confirmation');
+    expect(confirmation.closest('label')).toHaveAttribute('for', confirmation.id);
+    fireEvent.change(confirmation, { target: { value: 'typed-password' } });
+    expect(confirmation).toHaveValue('typed-password');
+  });
   it('menampilkan penolakan kredensial tanpa masuk', async () => {
     const enter = vi.fn();
     signIn.mockResolvedValue({ error: { message: 'invalid' } });
@@ -372,6 +381,23 @@ describe('Login Supabase', () => {
     fireEvent.change(screen.getByLabelText('Konfirmasi kata sandi'), { target: { value: 'password-valid' } });
     fireEvent.click(screen.getByRole('button', { name: 'Buat akun' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Terlalu banyak permintaan pendaftaran atau email.');
+    // A single failed signup should not trigger a redundant second preflight request.
+    expect(rpc).toHaveBeenCalledOnce();
+  });
+
+  it('hanya mengirim satu signup saat tombol ditekan dua kali cepat', async () => {
+    signUp.mockResolvedValue({ data: { session: null, user: { id: 'mock-user' } }, error: null });
+    render(<Login onEnter={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Daftar' }));
+    fillRegistrationProfile();
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'hinata@example.test' } });
+    fireEvent.change(screen.getByLabelText('Kata sandi'), { target: { value: 'password-valid' } });
+    fireEvent.change(screen.getByLabelText('Konfirmasi kata sandi'), { target: { value: 'password-valid' } });
+    const submit = screen.getByRole('button', { name: 'Buat akun' });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    expect(await screen.findByRole('status')).toHaveTextContent('Admin akan meninjau pendaftaran');
+    expect(signUp).toHaveBeenCalledOnce();
   });
 
   it('menampilkan status menunggu persetujuan ketika signup tidak memberi sesi', async () => {
