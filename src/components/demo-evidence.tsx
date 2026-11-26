@@ -5,19 +5,17 @@ import { Expand, ChevronLeft, ChevronRight, ExternalLink, FileText } from 'lucid
 import { Modal } from './ui';
 import type { EvidenceFile } from '@/types/finance';
 
-export function DemoEvidence({ evidence }: { evidence: EvidenceFile[] }) {
+export function DemoEvidence({ evidence, title = 'Bukti pengajuan', loading = false, downloadAllowed = true }: { evidence: EvidenceFile[]; title?: string; loading?: boolean; downloadAllowed?: boolean }) {
   const [selected, setSelected] = useState<number | null>(null);
-  const previewEvidence = evidence.filter((file) => !file.externalLink);
+  const previewEvidence = evidence.filter((file) => !file.externalLink || file.previewUrl);
   return (
     <section className="demo-evidence">
       <h4 className="section-label">
-        Bukti pengajuan <span className="inline-count">{evidence.length}</span>
+        {title} <span className="inline-count">{evidence.length}</span>
       </h4>
-      <p className="muted">
-        Tinjau bukti pengajuan. Klik gambar untuk memperbesar atau buka tautan dokumen.
-      </p>
+      <p className="muted">{downloadAllowed ? 'Tinjau bukti pengajuan. Klik gambar untuk memperbesar atau buka tautan dokumen.' : 'Akses unduh bukti tidak diaktifkan untuk role ini.'}</p>
       <div className="evidence-gallery">
-        {evidence.map((file) => file.externalLink ? (
+        {downloadAllowed && evidence.map((file) => file.externalLink ? (
           <a
             key={file.url}
             className="evidence-card"
@@ -25,10 +23,14 @@ export function DemoEvidence({ evidence }: { evidence: EvidenceFile[] }) {
             target="_blank"
             rel="noreferrer"
           >
-            <span className="evidence-thumbnail evidence-link-preview"><FileText size={32} /></span>
+            <span className={`evidence-thumbnail ${file.previewUrl ? '' : 'evidence-link-preview'}`}>
+              {file.previewUrl ? (
+                <Image src={file.previewUrl} alt={file.name} fill unoptimized sizes="(max-width:767px) 40vw, 170px" />
+              ) : <FileText size={32} />}
+            </span>
             <span>{file.name}<ExternalLink size={16} aria-hidden="true" /></span>
           </a>
-        ) : (
+        ) : file.url ? (
           <button
             key={file.url}
             onClick={() => setSelected(previewEvidence.findIndex((item) => item.url === file.url))}
@@ -46,9 +48,15 @@ export function DemoEvidence({ evidence }: { evidence: EvidenceFile[] }) {
             </span>
             <span>{file.name}<Expand size={16} aria-hidden="true" /></span>
           </button>
+        ) : (
+          <div key={`${file.name}-unavailable`} className="evidence-card evidence-card-unavailable">
+            <span className="evidence-thumbnail"><FileText size={32} /></span>
+            <span>{file.name}</span>
+            <small>{file.mirrorError || 'File belum tersedia di Supabase Storage.'}</small>
+          </div>
         ))}
       </div>
-      {evidence.length === 0 && <p className="muted">Bukti belum tersedia.</p>}
+      {downloadAllowed && evidence.length === 0 && <p className="muted">{loading ? 'Memuat lampiran…' : 'Bukti belum tersedia.'}</p>}
       {evidence.some((file) => file.illustration) && (
         <p className="muted">Salinan ilustrasi struk untuk data dummy.</p>
       )}

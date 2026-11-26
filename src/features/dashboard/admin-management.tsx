@@ -6,6 +6,7 @@ import { Button, EmptyState } from '@/components/ui';
 import { supabase } from '@/lib/supabase/client';
 import { formatBadgeCount } from '@/lib/finance';
 import type { UserProfile } from '@/types/finance';
+import { defaultPermissions, normalizePermissions, permissionGroups, type AccessRole, type PermissionKey, type RolePermissions } from '@/lib/access-control';
 
 type AccessRequest = {
   auth_user_id: string;
@@ -34,8 +35,8 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-export function AdminManagement({ currentUser }: { currentUser: UserProfile | null }) {
-  const [tab, setTab] = useState<'requests' | 'admins'>('requests');
+export function AdminManagement({ currentUser, onPermissionsChanged }: { currentUser: UserProfile | null; onPermissionsChanged?: () => void }) {
+  const [tab, setTab] = useState<'requests' | 'admins' | 'permissions'>('requests');
   const [requests, setRequests] = useState<AccessRequest[]>([]);
   const [admins, setAdmins] = useState<AdminAccount[]>([]);
   const [identity, setIdentity] = useState<string | null>(null);
@@ -43,12 +44,18 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [accessMatrix, setAccessMatrix] = useState<Record<AccessRole, RolePermissions>>({
+    finance: defaultPermissions.finance,
+    super_admin: defaultPermissions.super_admin,
+  });
+  const [editingRole, setEditingRole] = useState<AccessRole>('finance');
+  const [savingAccess, setSavingAccess] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!supabase) return;
     setLoading(true);
     setError('');
-    const [{ data: auth }, requestResult, accountResult] = await Promise.all([
+    const [{ data: auth }, requestResult, accountResult, accessResult] = await Promise.all([
       supabase.auth.getUser(),
       supabase
         .from('registration_requests')
@@ -60,13 +67,19 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
         .select('auth_user_id,role,active,created_at,last_login_at,display_name,email')
         .order('created_at', { ascending: true })
         .limit(500),
+      supabase.from('role_access').select('role,permissions'),
     ]);
-    if (requestResult.error || accountResult.error) {
+    if (requestResult.error || accountResult.error || accessResult.error) {
       setError('Data manajemen admin belum dapat dimuat. Pastikan migration dan akses Super Admin sudah aktif.');
     } else {
       setIdentity(auth.user?.id ?? null);
       setRequests((requestResult.data ?? []) as AccessRequest[]);
       setAdmins((accountResult.data ?? []) as AdminAccount[]);
+      const rows = accessResult.data ?? [];
+      setAccessMatrix({
+        finance: normalizePermissions(rows.find((row) => row.role === 'finance')?.permissions),
+        super_admin: normalizePermissions(rows.find((row) => row.role === 'super_admin')?.permissions),
+      });
     }
     setLoading(false);
   }, []);
@@ -112,6 +125,58 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
     setBusyId(null);
   }
 
+  async function saveAccess(role: AccessRole) {
+    if (!supabase || savingAccess) return;
+    setSavingAccess(true);
+    setError('');
+    setNotice('');
+    const { error: saveError } = await supabase.rpc('set_role_access', {
+      p_role: role,
+      p_permissions: accessMatrix[role],
+    });
+    if (saveError) setError(saveError.message.includes('employees.view')
+      ? 'Akses melihat data karyawan harus aktif jika akses ubah data karyawan diberikan.'
+      : 'Pengaturan akses belum dapat disimpan. Pastikan migration terbaru sudah dijalankan.');
+    else {
+      setNotice(`Hak akses ${role === 'finance' ? 'Finance' : 'Super Admin'} berhasil disimpan.`);
+      onPermissionsChanged?.();
+    }
+    setSavingAccess(false);
+  }
+
+  function togglePermission(role: AccessRole, key: PermissionKey, enabled: boolean) {
+    setAccessMatrix((current) => {
+      const next = { ...current[role], [key]: enabled };
+      if (!enabled && key === 'employees.view') {
+        next['employees.create'] = false;
+        next['employees.update'] = false;
+        next['employees.delete'] = false;
+      }
+      if (!enabled && key === 'pjd.view') {
+        next['pjd.review'] = false;
+        next['pjd.settlement'] = false;
+        next['pjd.documents'] = false;
+      }
+      if (!enabled && key === 'reimburse.view') {
+        next['reimburse.review'] = false;
+        next['reimburse.pay'] = false;
+        next['reimburse.documents'] = false;
+      }
+      if (!enabled && key === 'bot.sync') {
+        next['employees.create'] = false;
+        next['employees.update'] = false;
+        next['employees.delete'] = false;
+        next['pjd.review'] = false;
+        next['pjd.settlement'] = false;
+        next['reimburse.review'] = false;
+        next['reimburse.pay'] = false;
+      }
+      if (enabled && ['employees.create', 'employees.update', 'employees.delete', 'pjd.review', 'pjd.settlement', 'reimburse.review', 'reimburse.pay'].includes(key)) next['bot.sync'] = true;
+      if (role === 'super_admin') next['admins.manage'] = true;
+      return { ...current, [role]: next };
+    });
+  }
+
   const actionableRequests = requests.filter((request) => request.status === 'pending' || (request.status === 'rejected' && !request.auth_deleted_at));
   const requestByUser = new Map(requests.map((request) => [request.auth_user_id, request]));
 
@@ -133,6 +198,9 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
         </button>
         <button id="admin-list-tab" role="tab" aria-controls="admin-list-panel" aria-selected={tab === 'admins'} onClick={() => setTab('admins')}>
           Daftar pengguna {admins.length > 0 && <span className="inline-count">{formatBadgeCount(admins.length)}</span>}
+        </button>
+        <button id="admin-permissions-tab" role="tab" aria-controls="admin-permissions-panel" aria-selected={tab === 'permissions'} onClick={() => setTab('permissions')}>
+          Role & akses
         </button>
       </div>
 
@@ -175,7 +243,7 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
             </table>
           </div>
         </section>
-      ) : (
+      ) : tab === 'admins' ? (
         <section id="admin-list-panel" role="tabpanel" aria-labelledby="admin-list-tab">
           <div className="admin-section-heading">
             <div>
@@ -203,6 +271,25 @@ export function AdminManagement({ currentUser }: { currentUser: UserProfile | nu
               </tbody>
             </table>
           </div>
+        </section>
+      ) : (
+        <section id="admin-permissions-panel" role="tabpanel" aria-labelledby="admin-permissions-tab" className="role-access-panel">
+          <div className="admin-section-heading role-access-heading">
+            <div><h3>Hak akses berdasarkan role</h3><p>Perubahan berlaku untuk semua akun pada role tersebut. Batas akses tetap diperiksa oleh Supabase, bukan hanya disembunyikan di tampilan.</p></div>
+            <select aria-label="Pilih role untuk diatur" value={editingRole} onChange={(event) => setEditingRole(event.target.value as AccessRole)}>
+              <option value="finance">Finance</option><option value="super_admin">Super Admin</option>
+            </select>
+          </div>
+          <div className="role-access-groups">
+            {permissionGroups.map((group) => <fieldset key={group.title} className="role-access-group">
+              <legend>{group.title}</legend>
+              {group.items.map((item) => <label key={item.key} className="role-access-row">
+                <span><strong>{item.label}</strong>{item.key === 'admins.manage' && editingRole === 'super_admin' && <small>Wajib aktif agar Manajemen Admin tetap dapat dikelola.</small>}</span>
+                <input type="checkbox" checked={accessMatrix[editingRole][item.key]} disabled={savingAccess || (item.key === 'admins.manage')} onChange={(event) => togglePermission(editingRole, item.key, event.target.checked)} />
+              </label>)}
+            </fieldset>)}
+          </div>
+          <div className="role-access-actions"><Button variant="primary" disabled={savingAccess} onClick={() => void saveAccess(editingRole)}>{savingAccess ? 'Menyimpan…' : 'Simpan hak akses'}</Button></div>
         </section>
       )}
     </section>

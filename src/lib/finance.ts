@@ -32,6 +32,7 @@ export function canDecide(request: FinanceRequest) {
   return (
     request.status === 'Menunggu' &&
     (request.kind === 'Reimburse' ||
+      (request.stage.toLocaleLowerCase('id').includes('f-16') && request.stage.toLocaleLowerCase('id').includes('finance')) ||
       request.stage === 'Verifikasi laporan F-17')
   );
 }

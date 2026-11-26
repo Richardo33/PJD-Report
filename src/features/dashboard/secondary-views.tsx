@@ -9,14 +9,16 @@ import { Button, EmptyState } from '@/components/ui';
 import { downloadReport, rupiah } from '@/lib/finance';
 import type { AuditEntry, FinanceRequest, Section } from '@/types/finance';
 import type { UserProfile } from '@/types/finance';
+import { canAccess } from '@/lib/access-control';
 export function SecondaryViews({
   section,
   employees,
   canManageEmployees,
   canDeleteEmployees,
   canEditEmployeeProfiles,
-  currentEmployeeId,
+  currentEmployeeWhatsapp,
   onEmployeesChanged,
+  onPermissionsChanged,
   requests,
   audit,
   notify,
@@ -27,8 +29,9 @@ export function SecondaryViews({
   canManageEmployees: boolean;
   canDeleteEmployees: boolean;
   canEditEmployeeProfiles: boolean;
-  currentEmployeeId: string | null;
+  currentEmployeeWhatsapp: string;
   onEmployeesChanged: () => void;
+  onPermissionsChanged: () => void;
   requests: FinanceRequest[];
   audit: AuditEntry[];
   notify: (message: string) => void;
@@ -37,7 +40,10 @@ export function SecondaryViews({
   const [month, setMonth] = useState(currentMonth);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
-  if (section === 'admin') return <AdminManagement currentUser={currentUser} />;
+  if (section === 'admin') return currentUser?.permissions?.['admins.manage'] ? <AdminManagement currentUser={currentUser} onPermissionsChanged={onPermissionsChanged} /> : <EmptyState title="Akses tidak tersedia" description="Bagian ini hanya dapat dibuka oleh role yang memiliki izin Manajemen Admin." />;
+  if (section === 'reports' && !canAccess(currentUser?.permissions, 'reports.view')) return <EmptyState title="Akses laporan tidak tersedia" />;
+  if (section === 'audit' && !canAccess(currentUser?.permissions, 'audit.view')) return <EmptyState title="Akses aktivitas tidak tersedia" />;
+  if (section === 'users' && !canAccess(currentUser?.permissions, 'employees.view')) return <EmptyState title="Akses karyawan tidak tersedia" />;
   if (section === 'reports') {
     const rows = requests.filter((r) => r.date.startsWith(month));
     return (
@@ -105,7 +111,7 @@ export function SecondaryViews({
         canManage={canManageEmployees}
         canDelete={canDeleteEmployees}
         canEditProfile={canEditEmployeeProfiles}
-        currentEmployeeId={currentEmployeeId}
+        currentEmployeeWhatsapp={currentEmployeeWhatsapp}
         onChanged={onEmployeesChanged}
         notify={notify}
       />

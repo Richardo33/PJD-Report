@@ -181,7 +181,7 @@ async function mockSupabase(
 
 test('Finance yang membuka tautan Manajemen Admin diarahkan ke Ringkasan', async ({ page }) => {
   await mockSupabase(page, false, 'finance', false, false, false, false, 'finance');
-  await page.goto('/#admin');
+  await page.goto('/admin');
   await page.getByLabel('Email').fill('uji@example.com');
   await page.getByPlaceholder('Minimal 8 karakter').fill('test-password');
   await page.getByRole('button', { name: 'Masuk', exact: true }).click();
@@ -189,7 +189,7 @@ test('Finance yang membuka tautan Manajemen Admin diarahkan ke Ringkasan', async
   await expect(page.getByRole('heading', { name: 'Dashboard PJD' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Manajemen admin' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Kelola akses pengguna' })).toHaveCount(0);
-  await expect(page).toHaveURL(/#overview$/);
+  await expect(page).toHaveURL(/\/overview$/);
 });
 
 test('login dan data PJD berasal dari Supabase (respons tiruan)', async ({
@@ -212,20 +212,29 @@ test('login dan data PJD berasal dari Supabase (respons tiruan)', async ({
   await page
     .getByRole('link', { name: 'Perjalanan dinas', exact: true })
     .click();
+  await expect(page).toHaveURL(/\/pjd$/);
   const row = page.getByRole('row').filter({ hasText: 'DEMO-PJD-2611-018' });
   await expect(row).toContainText('Verifikasi laporan F-17');
   await expect(row).toContainText('3.750.000');
   await row.getByText('Putera Uji').click();
-  const detail = page.getByRole('dialog', { name: 'Detail pengajuan' });
+  await expect(page).toHaveURL(/\/pjd\?detail=trip-1$/);
+  const detail = page.locator('.request-detail-page');
+  await expect(detail.getByRole('heading', { name: 'Detail pengajuan' })).toBeVisible();
+  await expect(detail.getByRole('heading', { name: 'Dokumen perjalanan dinas' })).toBeVisible();
+  await expect(detail.getByText('Form pengajuan perjalanan')).toBeVisible();
+  await expect(detail.getByText('Laporan realisasi perjalanan')).toBeVisible();
   await expect(
     detail.getByRole('img', { name: 'Struk belanja operasional' }),
   ).toBeVisible();
   await expect(
     detail.getByRole('button', { name: 'Verifikasi laporan' }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await expect(
     detail.getByRole('button', { name: 'Catat kasbon' }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
+  await detail.getByRole('button', { name: 'Kembali ke daftar' }).click();
+  await expect(page).toHaveURL(/\/pjd$/);
+  await expect(row).toBeVisible();
 });
 
 test('login yang ditolak tidak membuka dashboard', async ({ page }) => {
@@ -261,6 +270,7 @@ test('registrasi meminta verifikasi email dan menyediakan kembali ke login', asy
   await expect(
     page.getByRole('heading', { name: 'Selamat datang kembali' }),
   ).toBeVisible();
+  await expect(page).toHaveURL(/\/login$/);
 });
 
 test('registrasi menampilkan pesan kegagalan Auth', async ({ page }) => {
@@ -410,8 +420,8 @@ test('Finance mengelola karyawan dan menjaga data historis (respons tiruan)', as
   const detail = page.getByRole('dialog', { name: 'Profil karyawan' });
   await expect(detail).toContainText('Teknisi');
   await detail.getByRole('button', { name: 'Hapus dari daftar' }).click();
-  await expect(detail).toContainText('Riwayat tetap tersimpan');
-  await detail.getByRole('button', { name: 'Ya, nonaktifkan' }).click();
+  await expect(detail).toContainText('Penghapusan bersifat permanen');
+  await detail.getByRole('button', { name: 'Ya, hapus karyawan' }).click();
   await expect(
     page.getByRole('button', { name: 'Lihat profil Naruto Uzumaki' }),
   ).toHaveCount(0);
@@ -475,8 +485,8 @@ test('dashboard memuat skema lama dan memfilter bulan serta ekspor (respons tiru
   await expect(
     page.getByRole('row').filter({ hasText: 'DEMO-PJD-2611-018' }),
   ).toBeVisible();
-  await expect(page.locator('.nav-item[href="#pjd"] .nav-count')).toHaveText('1');
-  await expect(page.locator('.nav-item[href="#reimburse"] .nav-count')).toHaveCount(0);
+  await expect(page.locator('.nav-item[href="/pjd"] .nav-count')).toHaveText('1');
+  await expect(page.locator('.nav-item[href="/reimburse"] .nav-count')).toHaveCount(0);
   await expect(page.locator('.notification-button i')).toHaveCount(1);
   await expect(
     page.locator('.kpi-card').filter({ hasText: 'Total pengajuan' }),

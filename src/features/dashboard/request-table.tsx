@@ -3,12 +3,10 @@ import { useEffect, useState } from 'react';
 import {
   Search,
   SlidersHorizontal,
-  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   ArrowUpRight,
   X,
-  RefreshCw,
 } from 'lucide-react';
 import { Badge, Button, EmptyState } from '@/components/ui';
 import { filterRequests, rupiah, shortDate } from '@/lib/finance';
@@ -20,8 +18,6 @@ export function RequestTable({
   onSelect,
   onViewAll,
   compact = false,
-  onSyncBot,
-  syncingBot = false,
 }: {
   requests: FinanceRequest[];
   title?: string;
@@ -29,14 +25,11 @@ export function RequestTable({
   onSelect: (r: FinanceRequest) => void;
   onViewAll?: () => void;
   compact?: boolean;
-  onSyncBot?: () => void;
-  syncingBot?: boolean;
 }) {
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const [status, setStatus] = useState('Semua status');
   const [page, setPage] = useState(1);
-  const [ascending, setAscending] = useState(false);
   const [month, setMonth] = useState('');
   const [filters, setFilters] = useState(false);
   useEffect(() => {
@@ -50,7 +43,7 @@ export function RequestTable({
     kind,
     month,
   ).toSorted((a, b) =>
-    ascending ? a.amount - b.amount : b.date.localeCompare(a.date),
+    (b.createdAt ?? b.date).localeCompare(a.createdAt ?? a.date) || b.id.localeCompare(a.id),
   );
   const size = compact ? 5 : 6;
   const pages = Math.max(1, Math.ceil(filtered.length / size));
@@ -90,12 +83,6 @@ export function RequestTable({
           )}
         </label>
         <div className="filter-controls">
-          {onSyncBot && (
-            <Button onClick={onSyncBot} disabled={syncingBot}>
-              <RefreshCw size={15} className={syncingBot ? 'spin' : undefined} />
-              {syncingBot ? 'Menyinkronkan…' : 'Sinkronkan bot'}
-            </Button>
-          )}
           <select
             aria-label="Filter status"
             value={status}
@@ -150,26 +137,23 @@ export function RequestTable({
               <th>ID / Jenis</th>
               <th>Pengaju</th>
               <th>Tanggal</th>
-              <th className="amount-cell">
-                <button onClick={() => setAscending(!ascending)}>
-                  Nominal <ArrowUpDown size={12} />
-                </button>
-              </th>
+              <th className="amount-cell">Nominal</th>
               <th>Status</th>
               <th>Tahap saat ini</th>
             </tr>
           </thead>
           <tbody>
             {shown.map((r) => (
-              <tr
-                key={r.id}
-                className="request-row"
-                onClick={() => onSelect(r)}
-              >
+              <tr key={r.id} className="request-row" onClick={() => onSelect(r)}>
                 <td>
                   <button
+                    type="button"
                     className="request-id request-row-link"
                     aria-label={`Lihat detail ${r.id}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect(r);
+                    }}
                   >
                     {r.id}
                   </button>

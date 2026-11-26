@@ -2,11 +2,22 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   loadDashboard,
   ProfileAccessError,
+  readAllPages,
   toRequest,
 } from '@/lib/supabase/dashboard';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 describe('integrasi data Supabase', () => {
+  it('membaca seluruh halaman data tanpa berhenti di batas 1.000 baris', async () => {
+    const ranges: number[][] = [];
+    const rows = Array.from({ length: 1001 }, (_, index) => index);
+    const result = await readAllPages(async (from, to) => {
+      ranges.push([from, to]);
+      return { data: rows.slice(from, to + 1), error: null };
+    });
+    expect(result.data).toHaveLength(1001);
+    expect(ranges).toEqual([[0, 999], [1000, 1999]]);
+  });
   it('memetakan perjalanan dan menghitung total dari item, tanpa menganggap lunas', () => {
     const request = toRequest(
       {
@@ -121,10 +132,16 @@ describe('integrasi data Supabase', () => {
         total_budget: 750000, items: [{ name: 'Transportasi', amount: 750000 }], ledger: [], realizations: [],
       } },
     ];
-    const signed = vi.fn().mockResolvedValue({
-      data: { signedUrl: 'https://example.test/signed' },
-      error: null,
-    });
+    const query = (table: string) => {
+      const builder = {
+        order: () => builder,
+        range: async () => ({
+          data: table === 'employees' ? people : table === 'trips' ? trips : table === 'bot_api_records' ? botRows : [],
+          error: null,
+        }),
+      };
+      return builder;
+    };
     const client = {
       auth: {
         getUser: vi
@@ -145,18 +162,9 @@ describe('integrasi data Supabase', () => {
             : table === 'admin_accounts'
               ? { eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: 'PGRST205' } }) }) }
               : table === 'bot_api_records'
-              ? { limit: async () => ({ data: botRows, error: null }) }
-              : {
-                order: () => ({
-                  limit: async () => ({
-                    data: table === 'trips' ? trips : [],
-                    error: null,
-                  }),
-                }),
-                limit: async () => ({ data: people, error: null }),
-              },
+              ? query(table)
+              : query(table),
       })),
-      storage: { from: () => ({ createSignedUrl: signed }) },
     } as unknown as SupabaseClient;
     const result = await loadDashboard(client);
     expect(result.requests.find((request) => request.id === 'PJD-001')?.amount).toBe(500000);
@@ -168,9 +176,8 @@ describe('integrasi data Supabase', () => {
       source: 'bot',
     });
     expect(result.requests.find((request) => request.id === 'PJD-001')?.evidence).toEqual([
-      { name: 'Bukti', url: 'https://example.test/signed' },
+      { name: 'Bukti', url: '', storagePath: 'trip-1/bukti.jpg' },
     ]);
-    expect(signed).toHaveBeenCalledWith('trip-1/bukti.jpg', 3600);
   });
   it('membaca skema lama tanpa mengaktifkan pengelolaan karyawan', async () => {
     const legacyEmployee = {
@@ -203,19 +210,18 @@ describe('integrasi data Supabase', () => {
                   eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: 'PGRST205' } }) }),
                 }
               : table === 'employees'
-              ? {
-                  limit: async () =>
-                    columns.includes('active')
+              ? (() => {
+                  const builder = {
+                    order: () => builder,
+                    range: async () => columns.includes('active')
                       ? { data: null, error: { code: '42703' } }
                       : { data: [legacyEmployee], error: null },
-                }
+                  };
+                  return builder;
+                })()
               : table === 'bot_api_records'
-              ? { limit: async () => ({ data: null, error: { code: 'PGRST205' } }) }
-              : {
-                  order: () => ({
-                    limit: async () => ({ data: [], error: null }),
-                  }),
-                },
+              ? (() => { const builder = { order: () => builder, range: async () => ({ data: null, error: { code: 'PGRST205' } }) }; return builder; })()
+              : (() => { const builder = { order: () => builder, range: async () => ({ data: [], error: null }) }; return builder; })(),
       })),
     } as unknown as SupabaseClient;
     const result = await loadDashboard(client);

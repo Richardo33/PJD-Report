@@ -2,7 +2,7 @@
 import { ThemeToggle } from '@/components/theme-toggle';
 import { CompanyLogo } from '@/components/company-logo';
 import { AccountMenu } from './account-menu';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   ArrowDownToLine,
@@ -13,6 +13,7 @@ import {
   X,
   CalendarDays,
   ArrowUpRight,
+  RefreshCw,
 } from 'lucide-react';
 import { company } from '@/constants/company';
 import { navigation } from '@/constants/navigation';
@@ -21,16 +22,19 @@ import { currentMonth } from '@/lib/date';
 import { supabase, supabaseConfigured } from '@/lib/supabase/client';
 import { loadDashboard, ProfileAccessError } from '@/lib/supabase/dashboard';
 import { getFunctionErrorMessage } from '@/lib/supabase/function-error';
+import { sectionFromPath, sectionPath } from '@/lib/section-routes';
 import { canDecide, downloadReport, formatBadgeCount, pendingCountForKind } from '@/lib/finance';
+import { canAccess, normalizePermissions, permissionForSection } from '@/lib/access-control';
 import { Overview } from './overview';
 import { RequestTable } from './request-table';
-import { DetailDialog } from './detail-dialog';
+import { DetailPage } from './detail-page';
 import type {
   AuditEntry,
   Employee,
   FinanceRequest,
   UserProfile,
   Section,
+  RequestStatus,
 } from '@/types/finance';
 const SecondaryViews = dynamic(
   () => import('./secondary-views').then((m) => m.SecondaryViews),
@@ -56,11 +60,12 @@ export function Workspace({
   const [pendingAdminCount, setPendingAdminCount] = useState(0);
   const [month, setMonth] = useState(currentMonth);
   const [dataReady, setDataReady] = useState(false);
-  const [employeeManagementReady, setEmployeeManagementReady] = useState(false);
   const [authReady, setAuthReady] = useState(!supabaseConfigured);
   const [authenticated, setAuthenticated] = useState(false);
   const [authNotice, setAuthNotice] = useState('');
   const [dataVersion, setDataVersion] = useState(0);
+  const refreshDashboard = useRef<null | (() => Promise<void>)>(null);
+  const sessionKnown = useRef(false);
   const [selected, setSelected] = useState<FinanceRequest | null>(null);
   const [sidebar, setSidebar] = useState(false);
 
@@ -74,25 +79,31 @@ export function Workspace({
     const client = supabase;
     let alive = true;
     let generation = 0;
+    let refreshing = false;
+    const lastRefreshAt = { current: 0 };
     const refresh = async () => {
+      if (refreshing) return;
+      refreshing = true;
       const version = ++generation;
-      setRequests([]);
-      setEmployees([]);
-      setAudit([]);
-      setCurrentUser(null);
-      setPendingAdminCount(0);
-      setSelected(null);
-      setDataReady(false);
-      setEmployeeManagementReady(false);
+      lastRefreshAt.current = Date.now();
       try {
         const { data: identity, error: authError } =
           await client.auth.getUser();
         if (!alive || version !== generation) return;
         if (authError || !identity.user) {
+          sessionKnown.current = false;
+          setRequests([]);
+          setEmployees([]);
+          setAudit([]);
+          setCurrentUser(null);
+          setPendingAdminCount(0);
+          setSelected(null);
+          setDataReady(false);
           setAuthenticated(false);
           setAuthReady(true);
           return;
         }
+        sessionKnown.current = true;
         const result = await loadDashboard(client);
         if (!alive || version !== generation) return;
         let adminRequestsCount = 0;
@@ -113,16 +124,23 @@ export function Workspace({
         setCurrentUser(result.user);
         setPendingAdminCount(adminRequestsCount);
         setDataReady(true);
-        setEmployeeManagementReady(result.employeeManagementReady);
         if (result.user.accountRole !== 'super_admin') {
-          setSection('overview');
-          if (location.hash === '#admin')
-            window.history.replaceState(null, '', '#overview');
+          if (location.pathname === '/admin') {
+            setSection('overview');
+            window.history.replaceState(null, '', '/overview');
+          }
         }
       } catch (error) {
         if (alive && version === generation) {
           setAuthReady(true);
           if (error instanceof ProfileAccessError) {
+            setRequests([]);
+            setEmployees([]);
+            setAudit([]);
+            setCurrentUser(null);
+            setSelected(null);
+            setDataReady(false);
+            sessionKnown.current = false;
             setAuthenticated(false);
             setAuthNotice(
               'Akun belum terhubung ke data karyawan aktif. Minta admin mengaktifkan akses Anda.',
@@ -133,23 +151,61 @@ export function Workspace({
           setAuthenticated(true);
           setToast(error instanceof Error ? error.message : 'Supabase tidak dapat diakses.');
         }
+      } finally {
+        refreshing = false;
       }
     };
+    refreshDashboard.current = refresh;
     void refresh();
     const { data } = client.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_IN') {
+      if (event === 'SIGNED_OUT') {
+        generation++;
+        sessionKnown.current = false;
+        setRequests([]);
+        setEmployees([]);
+        setAudit([]);
+        setCurrentUser(null);
+        setPendingAdminCount(0);
+        setSelected(null);
+        setDataReady(false);
+        setAuthenticated(false);
+        setAuthReady(true);
         setSection('overview');
-        window.history.replaceState(null, '', '#overview');
+        window.history.replaceState(null, '', '/login');
+        return;
       }
-      setTimeout(() => {
-        if (alive) void refresh();
-      }, 0);
+      if (event === 'SIGNED_IN' && !sessionKnown.current && !refreshing) {
+        // Only redirect after a fresh sign-in from the public entry route.
+        // Supabase can emit SIGNED_IN again when a tab regains focus; preserve
+        // deep links (including an open request detail) in that case.
+        const pathname = window.location.pathname;
+        if (pathname === '/' || pathname === '/login' || pathname === '/dashboard') {
+          setSection('overview');
+          window.history.replaceState(null, '', '/overview');
+        }
+        setTimeout(() => {
+          if (alive) void refresh();
+        }, 0);
+      }
     });
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastRefreshAt.current > 60_000) {
+        void refresh();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const refreshTimer = window.setInterval(() => void refresh(), 5 * 60_000);
     return () => {
       alive = false;
       generation++;
+      refreshDashboard.current = null;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(refreshTimer);
       data.subscription.unsubscribe();
     };
+  }, []);
+  useEffect(() => {
+    if (dataVersion > 0) void refreshDashboard.current?.();
   }, [dataVersion]);
   useEffect(() => {
     if (!toast) return;
@@ -157,24 +213,72 @@ export function Workspace({
     return () => clearTimeout(timer);
   }, [toast]);
   useEffect(() => {
-    const handler = () => {
-      const hash = location.hash.slice(1);
-      if (hash === 'admin' && currentUser?.accountRole !== 'super_admin') {
+    const syncRoute = () => {
+      const pathname = window.location.pathname;
+      const requested = sectionFromPath(pathname);
+      if (!requested) {
+        window.history.replaceState(null, '', authenticated ? '/overview' : '/login');
         setSection('overview');
-        window.history.replaceState(null, '', '#overview');
         return;
       }
-      if (navigation.some((n) => n.id === hash)) setSection(hash as Section);
+      if (authReady && !authenticated && pathname !== '/login' && pathname !== '/') {
+        window.history.replaceState(null, '', '/login');
+        setSection('overview');
+        return;
+      }
+      if (authenticated && (pathname === '/login' || pathname === '/' || pathname === '/dashboard')) {
+        window.history.replaceState(null, '', '/overview');
+        setSection('overview');
+        return;
+      }
+      const requestedPermission = permissionForSection(requested);
+      if (authReady && authenticated && !canAccess(currentUser?.permissions, requestedPermission)) {
+        const fallback = (['overview', 'pjd', 'reimburse', 'reports', 'users', 'audit', 'admin'] as const)
+          .find((candidate) => canAccess(currentUser?.permissions, permissionForSection(candidate))) ?? 'overview';
+        window.history.replaceState(null, '', sectionPath(fallback));
+        setSection(fallback);
+        return;
+      }
+      setSection(requested);
+      const detailId = new URLSearchParams(window.location.search).get('detail');
+      setSelected(detailId ? requests.find((request) => request.id === detailId) ?? null : null);
     };
-    handler();
-    window.addEventListener('hashchange', handler);
-    return () => window.removeEventListener('hashchange', handler);
-  }, [currentUser?.accountRole]);
+    syncRoute();
+    window.addEventListener('popstate', syncRoute);
+    return () => window.removeEventListener('popstate', syncRoute);
+  }, [authReady, authenticated, currentUser?.permissions, requests]);
   function navigate(id: Section) {
-    if (id === 'admin' && currentUser?.accountRole !== 'super_admin') return;
+    if (!canAccess(currentUser?.permissions, permissionForSection(id))) return;
+    setSelected(null);
     setSection(id);
     setSidebar(false);
-    window.history.replaceState(null, '', `#${id}`);
+    window.history.pushState(null, '', sectionPath(id));
+    document.title = 'PJD-Report';
+  }
+  async function openRequestDetail(request: FinanceRequest) {
+    const requiredPermission = request.kind === 'PJD' ? 'pjd.view' : 'reimburse.view';
+    let permissions = currentUser?.permissions;
+    if (!canAccess(permissions, requiredPermission) && supabase) {
+      const { data: allowed, error } = await supabase.rpc('can_access', { p_permission: requiredPermission });
+      if (!error && allowed === true) {
+        permissions = { ...normalizePermissions(permissions), [requiredPermission]: true };
+        setCurrentUser((user) => user ? { ...user, permissions } : user);
+      }
+    }
+    if (!canAccess(permissions, requiredPermission)) {
+      setToast('Role Anda belum memiliki izin untuk melihat detail pengajuan ini.');
+      return;
+    }
+    const detailSection: Section = request.kind === 'PJD' ? 'pjd' : 'reimburse';
+    setSection(detailSection);
+    setSelected(request);
+    setSidebar(false);
+    window.history.pushState(null, '', `${sectionPath(detailSection)}?detail=${encodeURIComponent(request.id)}`);
+    document.title = `${request.id} | PJD-Report`;
+  }
+  function closeRequestDetail() {
+    setSelected(null);
+    window.history.replaceState(null, '', sectionPath(section));
     document.title = 'PJD-Report';
   }
   async function syncBotData() {
@@ -182,15 +286,18 @@ export function Workspace({
     setSyncingBot(true);
     try {
       const { data, error } = await supabase.functions.invoke('bot-data-sync', {
-        body: { month },
+        body: { month, refresh_files: true },
       });
       if (error || data?.error) {
         setToast(data?.error ?? (error ? await getFunctionErrorMessage(error) : 'Sinkronisasi gagal.'));
         setDataVersion((version) => version + 1);
       } else {
-        setToast(data?.hasMore
-          ? 'Batch tersimpan. Klik Sinkronkan bot lagi untuk melanjutkan data berikutnya.'
-          : 'Data bot berhasil disimpan dan digabungkan dengan data seeder.');
+        const fileWarningCount = Array.isArray(data?.fileWarnings) ? data.fileWarnings.length : 0;
+        setToast(fileWarningCount
+          ? `${data?.hasMore ? 'Batch data tersimpan.' : 'Data bot berhasil disimpan.'} ${fileWarningCount} file belum dapat disalin ke Supabase; tautan cadangan ditampilkan bila tersedia.${data?.hasMore ? ' Klik Sinkronkan bot lagi untuk melanjutkan batch.' : ''}`
+          : data?.hasMore
+            ? 'Batch tersimpan. Klik Sinkronkan bot lagi untuk melanjutkan data berikutnya.'
+            : 'Data bot berhasil disimpan dan digabungkan dengan data seeder.');
         setDataVersion((version) => version + 1);
       }
     } catch {
@@ -199,10 +306,52 @@ export function Workspace({
       setSyncingBot(false);
     }
   }
+  async function writeBot(operation: string, payload: Record<string, unknown>) {
+    if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
+    const { data, error } = await supabase.functions.invoke('bot-data-write', { body: { operation, ...payload } });
+    if (error || data?.error) throw new Error(data?.error ?? await getFunctionErrorMessage(error));
+    if (data?.warning) setToast(String(data.warning));
+    else setToast('Perubahan berhasil dikirim ke bot. Menyinkronkan data terbaru...');
+    setDataVersion((version) => version + 1);
+  }
+  async function decideRequest(request: FinanceRequest, status: RequestStatus, reason: string) {
+    if (status !== 'Disetujui' && status !== 'Ditolak') throw new Error('Keputusan tidak valid.');
+    const action = status === 'Disetujui' ? 'approve' : 'reject';
+    if (request.source !== 'bot') throw new Error('Aksi hanya tersedia untuk pengajuan yang berasal dari bot.');
+    if (request.kind === 'Reimburse') {
+      await writeBot('receipt.decision', { id: request.id, action, reason });
+      return;
+    }
+    const stage = request.stage.toLocaleLowerCase('id');
+    const scope = stage.includes('f-18') ? 'hasil' : stage.includes('f-17') ? 'laporan' : 'pengajuan';
+    await writeBot('pjd.decision', { id: request.id, scope, action, reason });
+  }
+  async function recordPayment(request: FinanceRequest, kind: 'PENCAIRAN' | 'PELUNASAN', amount: number, note: string) {
+    if (request.source !== 'bot' || request.kind !== 'PJD') throw new Error('Kasbon hanya tersedia untuk PJD dari bot.');
+    await writeBot('pjd.settlement', { id: request.id, kind, amount, note });
+  }
+  async function markReceiptPaid(request: FinanceRequest, note: string) {
+    if (request.source !== 'bot' || request.kind !== 'Reimburse') throw new Error('Aksi hanya tersedia untuk reimburse dari bot.');
+    await writeBot('receipt.paid', { id: request.id, note });
+  }
   if (!authReady)
     return (
-      <main className="main-content" role="status">
-        Memeriksa sesi?
+      <main className="workspace-refresh" role="status" aria-label="Memuat workspace" aria-busy="true">
+        <aside className="workspace-refresh-sidebar">
+          <div className="workspace-refresh-logo"><CompanyLogo /></div>
+          <span className="workspace-refresh-line short" />
+          <span className="workspace-refresh-line" />
+          <span className="workspace-refresh-line" />
+          <span className="workspace-refresh-line" />
+          <span className="workspace-refresh-line" />
+        </aside>
+        <section className="workspace-refresh-content">
+          <header><span className="workspace-refresh-line short" /><span className="workspace-refresh-avatar" /></header>
+          <div className="workspace-refresh-title" />
+          <div className="workspace-refresh-cards"><i /><i /><i /><i /></div>
+          <div className="workspace-refresh-panel"><span /><span /><span /><span /></div>
+          <p>Menyiapkan workspace…</p>
+        </section>
       </main>
     );
   if (!authenticated)
@@ -216,9 +365,7 @@ export function Workspace({
     request.date.startsWith(month),
   );
   const user = currentUser;
-  const resolvedSection: Section = section === 'admin' && user?.accountRole !== 'super_admin'
-    ? 'overview'
-    : section;
+  const resolvedSection: Section = canAccess(user?.permissions, permissionForSection(section)) ? section : 'overview';
   const active = navigation.find((n) => n.id === resolvedSection)!;
   const pendingReimburseCount = pendingCountForKind(requests, 'Reimburse');
   const pendingPjdCount = pendingCountForKind(requests, 'PJD');
@@ -230,7 +377,7 @@ export function Workspace({
     return 0;
   };
   const visibleNavigation = navigation.filter(
-    (item) => item.id !== 'admin' || user?.accountRole === 'super_admin',
+    (item) => canAccess(user?.permissions, permissionForSection(item.id)),
   );
   return (
     <div className="workspace">
@@ -250,8 +397,11 @@ export function Workspace({
       >
         <a
           className="brand"
-          href="#overview"
-          onClick={() => navigate('overview')}
+          href="/overview"
+          onClick={(event) => {
+            event.preventDefault();
+            navigate('overview');
+          }}
         >
           <CompanyLogo />
         </a>
@@ -262,7 +412,7 @@ export function Workspace({
                 <p className="nav-label">{item.group}</p>
               )}
               <a
-                href={`#${item.id}`}
+                href={sectionPath(item.id)}
                 onClick={(e) => {
                   e.preventDefault();
                   navigate(item.id);
@@ -317,6 +467,15 @@ export function Workspace({
             <strong>{active.label}</strong>
           </div>
           <div className="topbar-actions">
+            {canAccess(user?.permissions, 'bot.sync') && <Button
+              className="topbar-sync-button"
+              onClick={syncBotData}
+              disabled={syncingBot}
+              aria-label={syncingBot ? 'Menyinkronkan data bot' : 'Sinkronkan data bot'}
+            >
+              <RefreshCw size={16} className={syncingBot ? 'spin' : undefined} />
+              <span>{syncingBot ? 'Menyinkronkan…' : 'Sinkronkan bot'}</span>
+            </Button>}
             <ThemeToggle />
             <button
               className="icon-button notification-button"
@@ -339,10 +498,10 @@ export function Workspace({
           </div>
         </header>
         <main id="main-content" className="main-content">
-          <div className="page-heading">
+          {!selected && <div className="page-heading">
             <div className="page-heading-copy">
               <h1>
-                {resolvedSection === 'overview' ? 'Dashboard PJD' : active.label}
+                {selected ? 'Detail pengajuan' : resolvedSection === 'overview' ? 'Dashboard PJD' : active.label}
               </h1>
               <div className="page-heading-description" aria-hidden="true" />
             </div>
@@ -364,7 +523,7 @@ export function Workspace({
                     />
                   </label>
                   <Button
-                    disabled={exporting || !dataReady || !monthRequests.length}
+                  disabled={exporting || !dataReady || !monthRequests.length || !canAccess(user?.permissions, 'reports.view')}
                     onClick={async () => {
                       setExporting(true);
                       try {
@@ -383,21 +542,43 @@ export function Workspace({
                 </>
               )}
             </div>
-          </div>
-          {dataReady &&
-            (resolvedSection === 'overview' ? (
+          </div>}
+          {selected ? (
+            <DetailPage
+              key={selected.id}
+              request={selected}
+              readOnly={selected.source !== 'bot'}
+              onClose={closeRequestDetail}
+              onDecision={decideRequest}
+              onPayment={recordPayment}
+              onReceiptPaid={markReceiptPaid}
+              canReview={selected.kind === 'PJD'
+                ? canAccess(user?.permissions, 'pjd.review')
+                : canAccess(user?.permissions, 'reimburse.review')}
+              canManagePjdSettlement={canAccess(user?.permissions, 'pjd.settlement')}
+              canPayReceipt={canAccess(user?.permissions, 'reimburse.pay')}
+              canDownloadPjd={canAccess(user?.permissions, 'pjd.documents')}
+              canDownloadReceipt={canAccess(user?.permissions, 'reimburse.documents')}
+            />
+          ) : !dataReady ? (
+            <section className="workspace-loading" role="status" aria-live="polite">
+              <span className="loading-spinner" aria-hidden="true" />
+              Memuat data workspace...
+            </section>
+          ) : (
+            resolvedSection === 'overview' ? (
               <>
                 <Overview
                   requests={requests}
                   month={month}
                   period={period}
                   onNavigate={navigate}
-                  onSelect={setSelected}
+                  onSelect={openRequestDetail}
                 />
                 <RequestTable
                   requests={monthRequests}
                   compact
-                  onSelect={setSelected}
+                  onSelect={openRequestDetail}
                   onViewAll={() => navigate('reimburse')}
                 />
               </>
@@ -411,26 +592,19 @@ export function Workspace({
                     ? 'Pengajuan perjalanan dinas'
                     : 'Daftar reimburse'
                 }
-                onSelect={setSelected}
-                onSyncBot={syncBotData}
-                syncingBot={syncingBot}
+                onSelect={openRequestDetail}
               />
             ) : (
               <SecondaryViews
                 key={`${resolvedSection}-${employees.map((e) => e.name).join('|')}`}
                 section={resolvedSection}
                 employees={employees}
-                canManageEmployees={
-                  user?.accountRole === 'super_admin' && employeeManagementReady
-                }
-                canDeleteEmployees={
-                  user?.accountRole === 'super_admin' && employeeManagementReady
-                }
-                canEditEmployeeProfiles={
-                  user?.accountRole === 'super_admin' && employeeManagementReady
-                }
-                currentEmployeeId={user?.id ?? null}
-                onEmployeesChanged={() => setDataVersion((v) => v + 1)}
+                canManageEmployees={canAccess(user?.permissions, 'employees.create')}
+                canDeleteEmployees={canAccess(user?.permissions, 'employees.delete')}
+                canEditEmployeeProfiles={canAccess(user?.permissions, 'employees.update')}
+                currentEmployeeWhatsapp={user?.whatsapp ?? ''}
+                onEmployeesChanged={() => void syncBotData()}
+                onPermissionsChanged={() => setDataVersion((version) => version + 1)}
                 requests={requests}
                 audit={audit}
                 notify={setToast}
@@ -442,14 +616,6 @@ export function Workspace({
           </footer>
         </main>
       </div>
-      <DetailDialog
-        key={selected?.id ?? 'none'}
-        request={selected}
-        readOnly
-        onClose={() => setSelected(null)}
-        onDecision={() => {}}
-        onPayment={() => {}}
-      />
       <Modal
         open={help}
         onOpenChange={setHelp}
@@ -485,7 +651,7 @@ export function Workspace({
                 key={r.id}
                 onClick={() => {
                   setNotifications(false);
-                  setSelected(r);
+                  openRequestDetail(r);
                 }}
               >
                 <strong>{r.id}</strong>
