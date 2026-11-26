@@ -48,10 +48,12 @@ export function Login({
   const [authError, setAuthError] = useState('');
   const [registrationMessage, setRegistrationMessage] = useState('');
   const [resetCooldown, setResetCooldown] = useState(0);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
   const submissionInFlight = useRef(false);
   const {
     register,
     handleSubmit,
+    setValue,
     setError,
     clearErrors,
     formState: { errors, isSubmitting },
@@ -59,6 +61,12 @@ export function Login({
     resolver: zodResolver(schema),
     defaultValues: { email: '', password: '', passwordConfirmation: '' },
   });
+  const isProcessing = isSubmitting || authSubmitting;
+
+  function clearRegistrationPasswords() {
+    setValue('password', '', { shouldValidate: false });
+    setValue('passwordConfirmation', '', { shouldValidate: false });
+  }
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
@@ -134,6 +142,7 @@ export function Login({
               type="button"
               aria-label="Tampilkan formulir masuk"
               aria-pressed={mode === 'login'}
+              disabled={isProcessing}
               onClick={() => changeMode('login')}
             >
               Masuk
@@ -141,6 +150,7 @@ export function Login({
             <button
               type="button"
               aria-pressed={mode === 'register'}
+              disabled={isProcessing}
               onClick={() => changeMode('register')}
             >
               Daftar
@@ -170,6 +180,7 @@ export function Login({
                 return;
               }
               submissionInFlight.current = true;
+              setAuthSubmitting(true);
               void handleSubmit(async (values) => {
               setAuthError('');
               setRegistrationMessage('');
@@ -246,6 +257,7 @@ export function Login({
                   );
                   if (duplicateCheckError) {
                     setAuthError('Pemeriksaan pendaftaran belum siap. Jalankan migration 202611260005 di project Supabase yang sama dengan web.');
+                    clearRegistrationPasswords();
                     return;
                   }
                   const duplicateResult = Array.isArray(duplicateRows)
@@ -254,6 +266,7 @@ export function Login({
                   const duplicateWarning = duplicateRegistrationMessage(duplicateResult);
                   if (duplicateWarning) {
                     setAuthError(duplicateWarning);
+                    clearRegistrationPasswords();
                     return;
                   }
                   const { data, error } = await supabase.auth.signUp({
@@ -273,13 +286,14 @@ export function Login({
                       (errorText.includes('already registered') || ['user_already_exists', 'email_exists', 'user_exists'].includes(errorCode)
                           ? 'Email sudah terdaftar. Kembali ke Masuk atau gunakan Atur kata sandi untuk akun yang sudah ada.'
                           : emailRateLimited
-                            ? 'Terlalu banyak permintaan pendaftaran atau email. Tunggu beberapa menit sebelum mencoba lagi.'
+                            ? 'Supabase Auth menolak pendaftaran saat mengirim email konfirmasi. Coba Masuk → Atur kata sandi jika akun sudah terbentuk, atau minta Super Admin memeriksa batas pengiriman email Auth.'
                             : confirmationEmailError
                               ? 'Akun belum dapat dibuat karena email konfirmasi gagal dikirim. Periksa konfigurasi email Auth Supabase atau hubungi Super Admin.'
                               : databaseSetupError
                             ? 'Supabase menolak pembuatan akun. Jika email ini sudah pernah diundang, kembali ke Masuk dan gunakan Atur kata sandi. Untuk pendaftar baru, pastikan migration 202611260005 sudah dijalankan pada project Supabase yang sama dengan web.'
                             : `Supabase menolak pendaftaran (HTTP ${error.status ?? 'tidak diketahui'}${errorCode ? `, kode ${errorCode}` : ''}). Jika email ini sudah pernah diundang, kembali ke Masuk dan gunakan Atur kata sandi. Jika belum, kirim kode ini ke Super Admin.`),
                     );
+                    clearRegistrationPasswords();
                     return;
                   }
 
@@ -295,6 +309,7 @@ export function Login({
                       setAuthError(
                         'Akun terbuat, tetapi sesi belum dapat ditutup. Muat ulang halaman sebelum melanjutkan.',
                       );
+                      clearRegistrationPasswords();
                       return;
                     }
                   }
@@ -303,6 +318,7 @@ export function Login({
                       ? 'Permintaan akses terkirim. Admin akan meninjau pendaftaran Anda sebelum akun dapat digunakan.'
                       : 'Permintaan akses terkirim. Admin akan meninjau pendaftaran Anda; akun baru dapat digunakan setelah disetujui.',
                   );
+                  clearRegistrationPasswords();
                   return;
                 }
 
@@ -378,6 +394,7 @@ export function Login({
               }
               })(event).finally(() => {
                 submissionInFlight.current = false;
+                setAuthSubmitting(false);
               });
             }}
             noValidate
@@ -386,7 +403,7 @@ export function Login({
               Email
               <input
                 type="email"
-                autoComplete="username"
+                autoComplete={mode === 'login' ? 'username' : 'off'}
                 placeholder="nama@perusahaan.co.id"
                 {...register('email')}
                 required={mode === 'register'}
@@ -402,14 +419,14 @@ export function Login({
             {mode === 'register' && (
               <label className="form-field">
                 Nama lengkap
-                <input type="text" autoComplete="name" maxLength={80} required {...register('fullName')} aria-invalid={!!errors.fullName} aria-describedby="full-name-error" />
+                <input type="text" autoComplete="off" maxLength={80} required {...register('fullName')} aria-invalid={!!errors.fullName} aria-describedby="full-name-error" />
                 {errors.fullName && <small id="full-name-error" className="form-error">{errors.fullName.message}</small>}
               </label>
             )}
             {mode === 'register' && (
               <label className="form-field">
                 Nomor WhatsApp
-                <input type="tel" autoComplete="tel" inputMode="tel" maxLength={24} required placeholder="081234567890" {...register('whatsapp')} aria-invalid={!!errors.whatsapp} aria-describedby="whatsapp-error" />
+                <input type="tel" autoComplete="off" inputMode="tel" maxLength={24} required placeholder="081234567890" {...register('whatsapp')} aria-invalid={!!errors.whatsapp} aria-describedby="whatsapp-error" />
                 {errors.whatsapp && <small id="whatsapp-error" className="form-error">{errors.whatsapp.message}</small>}
               </label>
             )}
@@ -419,7 +436,7 @@ export function Login({
                 <input
                   type={visible ? 'text' : 'password'}
                   autoComplete={
-                    mode === 'login' ? 'current-password' : 'new-password'
+                    mode === 'login' ? 'current-password' : mode === 'reset' ? 'new-password' : 'off'
                   }
                   placeholder="Minimal 8 karakter"
                   {...register('password')}
@@ -449,7 +466,7 @@ export function Login({
                 <input
                   id="registration-password-confirmation"
                   type={visible ? 'text' : 'password'}
-                  autoComplete="new-password"
+                  autoComplete={mode === 'register' ? 'off' : 'new-password'}
                   placeholder="Ulangi kata sandi"
                   {...register('passwordConfirmation')}
                   required
@@ -488,11 +505,12 @@ export function Login({
             <Button
               className="full-width"
               variant="primary"
-              disabled={isSubmitting || (mode === 'forgot' && resetCooldown > 0)}
-              aria-busy={isSubmitting}
+              disabled={isProcessing || (mode === 'forgot' && resetCooldown > 0)}
+              aria-busy={isProcessing}
+              aria-live="polite"
               type="submit"
             >
-              {isSubmitting
+              {isProcessing
                 ? 'Memproses…'
                 : mode === 'login'
                   ? 'Masuk'
@@ -505,7 +523,9 @@ export function Login({
                           ? 'Kirim ulang tautan'
                           : 'Kirim tautan'
                       : 'Simpan kata sandi'}{' '}
-              {!isSubmitting && <ArrowRight size={17} />}
+              {isProcessing
+                ? <span className="auth-submit-spinner" aria-hidden="true" />
+                : <ArrowRight size={17} />}
             </Button>
             {mode === 'login' && (
               <button type="button" className="auth-back-to-login" onClick={() => changeMode('forgot')}>

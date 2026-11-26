@@ -1673,6 +1673,20 @@ tbody tr:hover {
   font-size: 12px;
   min-height: 43px;
 }
+.login-form .button[aria-busy='true'] {
+  cursor: progress;
+  opacity: .88;
+}
+.auth-submit-spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  border: 2px solid rgb(255 255 255 / 45%);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: workspace-spin .75s linear infinite;
+}
 .password-wrap {
   display: flex;
   align-items: center;

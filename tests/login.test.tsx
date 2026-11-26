@@ -107,6 +107,16 @@ describe('Login Supabase', () => {
     }
     expect(screen.queryByLabelText('Jabatan')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Departemen (opsional)')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Email')).toHaveAttribute('autocomplete', 'off');
+    expect(screen.getByLabelText('Nama lengkap')).toHaveAttribute('autocomplete', 'off');
+    expect(screen.getByLabelText('Nomor WhatsApp')).toHaveAttribute('autocomplete', 'off');
+    expect(screen.getByLabelText('Kata sandi')).toHaveAttribute('autocomplete', 'off');
+    expect(screen.getByLabelText('Konfirmasi kata sandi')).toHaveAttribute('autocomplete', 'off');
+  });
+  it('mempertahankan autofill standar pada formulir masuk', () => {
+    render(<Login onEnter={vi.fn()} />);
+    expect(screen.getByLabelText('Email')).toHaveAttribute('autocomplete', 'username');
+    expect(screen.getByLabelText('Kata sandi')).toHaveAttribute('autocomplete', 'current-password');
   });
   it('label konfirmasi kata sandi terhubung langsung ke input yang bisa diedit', () => {
     render(<Login onEnter={vi.fn()} />);
@@ -285,6 +295,8 @@ describe('Login Supabase', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Admin akan meninjau pendaftaran',
     );
+    expect(screen.getByLabelText('Kata sandi')).toHaveValue('');
+    expect(screen.getByLabelText('Konfirmasi kata sandi')).toHaveValue('');
     expect(signUp).toHaveBeenCalledWith({
       email: 'hinata@example.test',
       password: 'password-valid',
@@ -380,7 +392,11 @@ describe('Login Supabase', () => {
     fireEvent.change(screen.getByLabelText('Kata sandi'), { target: { value: 'password-valid' } });
     fireEvent.change(screen.getByLabelText('Konfirmasi kata sandi'), { target: { value: 'password-valid' } });
     fireEvent.click(screen.getByRole('button', { name: 'Buat akun' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Terlalu banyak permintaan pendaftaran atau email.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Supabase Auth menolak pendaftaran saat mengirim email konfirmasi.');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Tunggu beberapa menit');
+    expect(screen.getByLabelText('Kata sandi')).toHaveValue('');
+    expect(screen.getByLabelText('Konfirmasi kata sandi')).toHaveValue('');
+    expect(screen.getByLabelText('Email')).toHaveValue('hinata@example.test');
     // A single failed signup should not trigger a redundant second preflight request.
     expect(rpc).toHaveBeenCalledOnce();
   });
@@ -445,6 +461,8 @@ describe('Login Supabase', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Email sudah terdaftar. Kembali ke Masuk atau gunakan Atur kata sandi untuk akun yang sudah ada.',
     );
+    expect(screen.getByLabelText('Kata sandi')).toHaveValue('');
+    expect(screen.getByLabelText('Konfirmasi kata sandi')).toHaveValue('');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 

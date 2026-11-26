@@ -104,6 +104,8 @@ async function mockSupabase(
       });
     if (path.endsWith('/admin_accounts'))
       return route.fulfill({ json: [{ role: accountRole, active: true }] });
+    if (path.endsWith('/rpc/check_registration_duplicates'))
+      return route.fulfill({ json: [{ email_used: false, whatsapp_used: false }] });
     if (path.endsWith('/rpc/register_employee')) {
       const payload = route.request().postDataJSON();
       if (employees.some((e) => e.wa_number === payload.p_wa_number))
@@ -253,19 +255,41 @@ test('login yang ditolak tidak membuka dashboard', async ({ page }) => {
   ).toHaveCount(0);
 });
 
-test('registrasi meminta verifikasi email dan menyediakan kembali ke login', async ({
+test('klik tombol daftar menampilkan proses, tidak menggandakan request, dan input bisa diklik', async ({
   page,
 }) => {
   await mockSupabase(page);
+  let signupCalls = 0;
+  await page.route('**/auth/v1/signup', async (route) => {
+    signupCalls += 1;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await route.fulfill({
+      json: {
+        id: 'signup-user',
+        aud: 'authenticated',
+        email: 'hinata@example.test',
+        created_at: new Date().toISOString(),
+      },
+    });
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Daftar', exact: true }).click();
   await page.getByLabel('Email').fill('hinata@example.test');
+  await page.getByLabel('Nama lengkap').fill('Hinata Hyuga');
+  await page.getByLabel('Nomor WhatsApp').fill('081234567890');
   await page.getByPlaceholder('Minimal 8 karakter').fill('password-valid');
+  await page.getByLabel('Konfirmasi kata sandi').click();
+  await expect(page.getByLabel('Konfirmasi kata sandi')).toBeFocused();
   await page.getByLabel('Konfirmasi kata sandi').fill('password-valid');
-  await page.getByRole('button', { name: 'Buat akun' }).click();
+  const submit = page.getByRole('button', { name: 'Buat akun' });
+  await submit.click();
+  await expect(submit).toHaveAttribute('aria-busy', 'true');
+  await expect(submit).toBeDisabled();
+  await page.getByLabel('Konfirmasi kata sandi').press('Enter');
   await expect(page.getByRole('status')).toContainText(
-    'Periksa email untuk verifikasi',
+    'Permintaan akses terkirim. Admin akan meninjau pendaftaran',
   );
+  expect(signupCalls).toBe(1);
   await page.getByRole('button', { name: 'Kembali ke masuk' }).click();
   await expect(
     page.getByRole('heading', { name: 'Selamat datang kembali' }),
@@ -278,11 +302,13 @@ test('registrasi menampilkan pesan kegagalan Auth', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Daftar', exact: true }).click();
   await page.getByLabel('Email').fill('hinata@example.test');
+  await page.getByLabel('Nama lengkap').fill('Hinata Hyuga');
+  await page.getByLabel('Nomor WhatsApp').fill('081234567890');
   await page.getByPlaceholder('Minimal 8 karakter').fill('password-valid');
   await page.getByLabel('Konfirmasi kata sandi').fill('password-valid');
   await page.getByRole('button', { name: 'Buat akun' }).click();
   await expect(page.locator('p[role="alert"]')).toHaveText(
-    'Email ini sudah terdaftar. Silakan masuk.',
+    'Email sudah terdaftar. Kembali ke Masuk atau gunakan Atur kata sandi untuk akun yang sudah ada.',
   );
 });
 
@@ -293,11 +319,13 @@ test('registrasi tanpa verifikasi email langsung menutup sesi Auth', async ({
   await page.goto('/');
   await page.getByRole('button', { name: 'Daftar', exact: true }).click();
   await page.getByLabel('Email').fill('hinata@example.test');
+  await page.getByLabel('Nama lengkap').fill('Hinata Hyuga');
+  await page.getByLabel('Nomor WhatsApp').fill('081234567890');
   await page.getByPlaceholder('Minimal 8 karakter').fill('password-valid');
   await page.getByLabel('Konfirmasi kata sandi').fill('password-valid');
   await page.getByRole('button', { name: 'Buat akun' }).click();
   await expect(page.getByRole('status')).toContainText(
-    'Admin perlu menghubungkan akun ke data karyawan',
+    'Permintaan akses terkirim. Admin akan meninjau pendaftaran',
   );
   await expect(
     page.getByRole('heading', { name: 'Dashboard PJD.' }),
