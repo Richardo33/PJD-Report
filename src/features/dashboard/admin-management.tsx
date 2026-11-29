@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type KeyboardEvent } from 'react';
 import { Check, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
 import { Button, EmptyState } from '@/components/ui';
 import { supabase } from '@/lib/supabase/client';
@@ -98,9 +98,9 @@ export function AdminManagement({ currentUser, onPermissionsChanged }: { current
       body: { auth_user_id: userId, decision },
     });
     if (invokeError || data?.error) {
-      setError(data?.error ?? 'Keputusan belum berhasil disimpan. Periksa Edge Function dan coba lagi.');
+      setError(data?.error ?? 'Keputusan belum berhasil disimpan. Coba lagi.');
     } else {
-      setNotice(decision === 'approved' ? 'Pendaftaran disetujui sebagai Finance dan ditambahkan ke master karyawan.' : 'Pendaftaran ditolak dan akun Auth dihapus.');
+      setNotice(decision === 'approved' ? 'Pendaftaran disetujui. Pengguna dapat masuk ke dashboard.' : 'Pendaftaran ditolak.');
       await refresh();
     }
     setBusyId(null);
@@ -139,7 +139,7 @@ export function AdminManagement({ currentUser, onPermissionsChanged }: { current
         ? 'Aktifkan akun Super Admin pengganti terlebih dahulu.'
         : roleError.message.includes('Role akun sendiri')
           ? 'Role akun yang sedang digunakan tidak dapat diubah.'
-          : 'Role akun belum dapat diubah. Pastikan migration manajemen pengguna sudah dijalankan.');
+          : 'Role akun belum dapat diubah. Coba lagi.');
     } else {
       setNotice(`Role akun berhasil diubah menjadi ${role === 'finance' ? 'Finance' : 'Super Admin'}.`);
       await refresh();
@@ -151,7 +151,7 @@ export function AdminManagement({ currentUser, onPermissionsChanged }: { current
   async function deleteAdmin(account: AdminAccount) {
     if (!supabase || busyId || account.auth_user_id === identity) return;
     const label = account.display_name || account.email;
-    if (!window.confirm(`Hapus akun ${label} (${account.email})? Akun Auth dan akses dashboard akan dihapus. Data karyawan dan riwayat bot tetap tersimpan.`)) return;
+    if (!window.confirm(`Hapus akun ${label} (${account.email})? Pengguna tidak dapat masuk lagi. Data karyawan dan riwayat tetap tersimpan.`)) return;
     setBusyId(account.auth_user_id);
     setError('');
     setNotice('');
@@ -159,7 +159,7 @@ export function AdminManagement({ currentUser, onPermissionsChanged }: { current
       body: { action: 'delete', auth_user_id: account.auth_user_id },
     });
     if (invokeError || data?.error) {
-      setError(data?.error ?? 'Akun belum dapat dihapus. Pastikan Edge Function admin-user-management sudah di-deploy.');
+      setError(data?.error ?? 'Akun belum dapat dihapus. Coba lagi.');
     } else {
       setNotice(`Akun ${label} berhasil dihapus.`);
       await refresh();
@@ -222,6 +222,40 @@ export function AdminManagement({ currentUser, onPermissionsChanged }: { current
   const actionableRequests = requests.filter((request) => request.status === 'pending' || (request.status === 'rejected' && !request.auth_deleted_at));
   const requestByUser = new Map(requests.map((request) => [request.auth_user_id, request]));
 
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    const tabButtons = Array.from(
+      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [],
+    );
+    const currentIndex = tabButtons.indexOf(event.currentTarget);
+    if (currentIndex < 0) return;
+
+    let nextIndex: number;
+    switch (event.key) {
+      case 'ArrowRight':
+        nextIndex = (currentIndex + 1) % tabButtons.length;
+        break;
+      case 'ArrowLeft':
+        nextIndex = (currentIndex - 1 + tabButtons.length) % tabButtons.length;
+        break;
+      case 'Home':
+        nextIndex = 0;
+        break;
+      case 'End':
+        nextIndex = tabButtons.length - 1;
+        break;
+      default:
+        return;
+    }
+
+    event.preventDefault();
+    const nextTab = tabButtons[nextIndex];
+    nextTab.focus();
+    const nextTabId = nextTab.id;
+    if (nextTabId === 'admin-requests-tab') setTab('requests');
+    else if (nextTabId === 'admin-list-tab') setTab('admins');
+    else if (nextTabId === 'admin-permissions-tab') setTab('permissions');
+  }
+
   return (
     <section className="panel admin-management">
       <div className="panel-heading">
@@ -235,13 +269,13 @@ export function AdminManagement({ currentUser, onPermissionsChanged }: { current
       </div>
 
       <div className="admin-tabs" role="tablist" aria-label="Manajemen admin">
-        <button id="admin-requests-tab" role="tab" aria-controls="admin-requests-panel" aria-selected={tab === 'requests'} onClick={() => setTab('requests')}>
+        <button id="admin-requests-tab" type="button" role="tab" tabIndex={tab === 'requests' ? 0 : -1} aria-controls="admin-requests-panel" aria-selected={tab === 'requests'} onKeyDown={handleTabKeyDown} onClick={() => setTab('requests')}>
           Permintaan akses {actionableRequests.length > 0 && <span className="inline-count">{formatBadgeCount(actionableRequests.length)}</span>}
         </button>
-        <button id="admin-list-tab" role="tab" aria-controls="admin-list-panel" aria-selected={tab === 'admins'} onClick={() => setTab('admins')}>
+        <button id="admin-list-tab" type="button" role="tab" tabIndex={tab === 'admins' ? 0 : -1} aria-controls="admin-list-panel" aria-selected={tab === 'admins'} onKeyDown={handleTabKeyDown} onClick={() => setTab('admins')}>
           Daftar pengguna {admins.length > 0 && <span className="inline-count">{formatBadgeCount(admins.length)}</span>}
         </button>
-        <button id="admin-permissions-tab" role="tab" aria-controls="admin-permissions-panel" aria-selected={tab === 'permissions'} onClick={() => setTab('permissions')}>
+        <button id="admin-permissions-tab" type="button" role="tab" tabIndex={tab === 'permissions' ? 0 : -1} aria-controls="admin-permissions-panel" aria-selected={tab === 'permissions'} onKeyDown={handleTabKeyDown} onClick={() => setTab('permissions')}>
           Role & akses
         </button>
       </div>
@@ -265,18 +299,18 @@ export function AdminManagement({ currentUser, onPermissionsChanged }: { current
                 {actionableRequests.map((request) => (
                   <tr key={request.auth_user_id}>
                     <td data-label="Pendaftar"><strong>{request.full_name}</strong><small>{request.email}</small><small>WhatsApp · {request.wa_number}</small></td>
-                    <td data-label="Diajukan">{formatDate(request.requested_at)}{request.status === 'rejected' && <small>Penghapusan akun perlu dicoba ulang.</small>}</td>
+                      <td data-label="Diajukan">{formatDate(request.requested_at)}{request.status === 'rejected' && <small>Tindakan sebelumnya belum selesai.</small>}</td>
                     <td data-label="Tindakan">{request.status === 'pending' ? <div className="admin-row-actions">
                       <Button variant="primary" disabled={!!busyId} onClick={() => void decide(request.auth_user_id, 'approved')}>
                         <Check size={15} /> {busyId === request.auth_user_id ? 'Memproses…' : 'Setujui'}
                       </Button>
                       <Button variant="danger" disabled={!!busyId} onClick={() => {
-                        if (window.confirm(`Tolak pendaftaran ${request.full_name} dan hapus permanen akun Auth-nya?`)) void decide(request.auth_user_id, 'rejected');
+                        if (window.confirm(`Tolak pendaftaran ${request.full_name}? Pendaftar tidak akan mendapat akses ke dashboard.`)) void decide(request.auth_user_id, 'rejected');
                       }}>
                         <X size={15} /> Tolak
                       </Button>
                     </div> : <Button variant="danger" disabled={!!busyId} onClick={() => void decide(request.auth_user_id, 'rejected')}>
-                      <RefreshCw size={15} /> {busyId === request.auth_user_id ? 'Menghapus…' : 'Ulangi hapus Auth'}
+                      <RefreshCw size={15} /> {busyId === request.auth_user_id ? 'Memproses…' : 'Coba lagi'}
                     </Button>}</td>
                   </tr>
                 ))}

@@ -2,10 +2,12 @@
 import { initialRequests } from './finance-fixture';
 import {
   canDecide,
+  buildReportSheets,
   decideRequest,
   filterRequests,
   formatBadgeCount,
   pendingCountForKind,
+  reportFilename,
 } from '@/lib/finance';
 describe('Finance demo behavior', () => {
   it('filters search, month, kind and status together', () => {
@@ -47,5 +49,22 @@ describe('Finance demo behavior', () => {
     const approved = decideRequest(initialRequests[0], 'Disetujui', '');
     expect(initialRequests[0].status).toBe('Menunggu');
     expect(() => decideRequest(approved, 'Ditolak', 'Alasan')).toThrow();
+  });
+  it('exports a report workbook using the selected period and employee filters', () => {
+    const personRequests = initialRequests.filter((request) => request.name === 'Feri');
+    const sheets = buildReportSheets(personRequests, '2026-11', '2026-12', 'Feri');
+    expect(sheets.map((sheet) => sheet.sheet)).toEqual(['Ringkasan', 'PJD', 'Reimburse']);
+    expect(sheets[0].data[2][0]).toMatchObject({ value: 'Karyawan: Feri' });
+    expect(sheets[2].data[1][1]).toBe(personRequests[0].id);
+    expect(reportFilename('2026-01', '2026-12', 'Siti Syarah')).toBe(
+      'rekap-2026-01-sampai-2026-12-siti-syarah.xlsx',
+    );
+  });
+  it('separates demo records from the operational report sheets', () => {
+    const demoRequest = { ...initialRequests[0], id: 'DEMO-RMB-001', source: 'seed' as const };
+    const sheets = buildReportSheets([initialRequests[0], demoRequest], '2026-11', '2026-11');
+    expect(sheets.map((sheet) => sheet.sheet)).toEqual(['Ringkasan', 'PJD', 'Reimburse', 'Data Demo']);
+    expect(sheets[2].data.some((row) => row[1] === demoRequest.id)).toBe(false);
+    expect(sheets[3].data[2][1]).toBe(demoRequest.id);
   });
 });

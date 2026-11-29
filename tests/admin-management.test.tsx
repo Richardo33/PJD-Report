@@ -71,7 +71,7 @@ describe('Manajemen admin', () => {
     await waitFor(() => expect(state.invoke).toHaveBeenCalledWith('admin-registration', {
       body: { auth_user_id: 'new-user', decision: 'approved' },
     }));
-    expect(await screen.findByRole('status')).toHaveTextContent('Finance');
+    expect(await screen.findByRole('status')).toHaveTextContent('Pendaftaran disetujui. Pengguna dapat masuk ke dashboard.');
     fireEvent.click(screen.getByRole('tab', { name: /Daftar pengguna/ }));
     expect(await screen.findByText('Admin Utama')).toBeInTheDocument();
   });
@@ -79,7 +79,38 @@ describe('Manajemen admin', () => {
   it('mempertahankan permintaan tolak yang belum terhapus agar dapat dicoba ulang', async () => {
     state.requests[0].status = 'rejected';
     render(<AdminManagement currentUser={null} />);
-    expect(await screen.findByRole('button', { name: 'Ulangi hapus Auth' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Coba lagi' })).toBeInTheDocument();
+  });
+
+  it('mendukung navigasi keyboard pada tab dengan fokus bergilir dan aktivasi otomatis', async () => {
+    render(<AdminManagement currentUser={null} />);
+    const requestsTab = await screen.findByRole('tab', { name: /Permintaan akses/ });
+    const usersTab = screen.getByRole('tab', { name: /Daftar pengguna/ });
+    const permissionsTab = screen.getByRole('tab', { name: 'Role & akses' });
+
+    expect(requestsTab).toHaveAttribute('tabindex', '0');
+    expect(usersTab).toHaveAttribute('tabindex', '-1');
+    expect(permissionsTab).toHaveAttribute('tabindex', '-1');
+
+    requestsTab.focus();
+    fireEvent.keyDown(requestsTab, { key: 'ArrowRight' });
+    expect(usersTab).toHaveFocus();
+    expect(usersTab).toHaveAttribute('aria-selected', 'true');
+    expect(usersTab).toHaveAttribute('tabindex', '0');
+
+    fireEvent.keyDown(usersTab, { key: 'ArrowLeft' });
+    expect(requestsTab).toHaveFocus();
+    expect(requestsTab).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(requestsTab, { key: 'ArrowLeft' });
+    expect(permissionsTab).toHaveFocus();
+    expect(permissionsTab).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(permissionsTab, { key: 'Home' });
+    expect(requestsTab).toHaveFocus();
+    fireEvent.keyDown(requestsTab, { key: 'End' });
+    expect(permissionsTab).toHaveFocus();
+    expect(permissionsTab).toHaveAttribute('tabindex', '0');
   });
 
   it('mengizinkan Super Admin mengubah role pengguna lain dan menghapus Super Admin lain', async () => {
@@ -99,6 +130,7 @@ describe('Manajemen admin', () => {
       body: { action: 'delete', auth_user_id: 'other-super-user' },
     }));
     expect(window.confirm).toHaveBeenCalled();
+    expect(window.confirm).toHaveBeenCalledWith('Hapus akun Super Admin Lain (other-root@example.test)? Pengguna tidak dapat masuk lagi. Data karyawan dan riwayat tetap tersimpan.');
     expect(screen.getByText('Akun ini')).toBeInTheDocument();
   });
 });

@@ -155,9 +155,7 @@ export function DetailPage({
           Kembali ke daftar
         </Button>
         <div>
-          <p className="request-detail-eyebrow">{request?.kind === 'PJD' ? 'Perjalanan dinas' : 'Reimburse'}</p>
           <h1 id="detail-page-title">Detail pengajuan</h1>
-          <p>{readOnly ? 'Informasi pengajuan dan dokumen dari bot.' : 'Tinjau detail pengajuan.'}</p>
         </div>
       </header>
       <article className="request-detail-card">

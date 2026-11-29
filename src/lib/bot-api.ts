@@ -8,7 +8,7 @@ export type BotApiRecord = {
 
 type BotItem = { name?: string; category?: string; amount?: number; qty?: number; price?: number };
 type BotUser = { wa_number?: string; name?: string; position?: string; role?: string; golongan?: string; registered_at?: string; registered_by?: string };
-type BotAudit = { ts?: string; actor?: string; action?: string; detail?: string | null; trip_id?: string; receipt_id?: string };
+type BotAudit = { ts?: string; actor?: string; actor_name?: string | null; action?: string; detail?: string | null; trip_id?: string; receipt_id?: string; channel?: string };
 
 function text(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
@@ -100,6 +100,12 @@ export function mapBotRecords(records: BotApiRecord[], currentEmployees: Employe
   const nameByWa = new Map(botEmployees.map((employee) => [employee.whatsapp, employee.name]));
   const receiptPayloadById = new Map(records.filter((record) => record.entity === 'receipt').map((record) => [record.external_id, record.payload]));
   const tripAudits = records.filter((record) => record.entity === 'trip_audit').map((record) => record.payload as BotAudit);
+  const receiptAudits = records.filter((record) => record.entity === 'receipt_audit').map((record) => record.payload as BotAudit);
+  for (const audit of [...tripAudits, ...receiptAudits]) {
+    const actor = text(audit.actor);
+    const snapshot = text(audit.actor_name);
+    if (actor && snapshot) nameByWa.set(actor, snapshot);
+  }
   const actorName = (phone: string) => nameByWa.get(phone) ?? (phone || null);
   const mapDocument = (value: unknown): BotTripDocument | undefined => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -139,7 +145,7 @@ export function mapBotRecords(records: BotApiRecord[], currentEmployees: Employe
     const payload = record.payload;
     if (record.entity === 'receipt') {
       const wa = text(payload.wa_number);
-      const name = nameByWa.get(wa) ?? text(payload.name, 'Nama tidak tersedia');
+      const name = text(payload.name) || nameByWa.get(wa) || 'Nama tidak tersedia';
       const items = botItems(payload.items, true);
       const storedPhoto = storedEvidence('Foto struk', { filename: payload.photo_filename, mime: payload.photo_mime, storage_path: payload.photo_storage_path, storage_url: payload.photo_storage_url, mirror_error: payload.photo_mirror_error });
       const evidence = [
@@ -179,7 +185,7 @@ export function mapBotRecords(records: BotApiRecord[], currentEmployees: Employe
     }
     if (record.entity === 'trip') {
       const wa = text(payload.wa_number);
-      const name = nameByWa.get(wa) ?? text(payload.name, 'Nama tidak tersedia');
+      const name = text(payload.name) || nameByWa.get(wa) || 'Nama tidak tersedia';
       const items = botItems(payload.items);
       const reportStatus = text(payload.report_status);
       const tripStatus = text(payload.status);
@@ -263,6 +269,7 @@ export function mapBotRecords(records: BotApiRecord[], currentEmployees: Employe
         ]),
         source: 'bot',
         botTrip: {
+          destination: text(payload.destination) || null,
           tripStatus: tripStatus || null,
           departDate: text(payload.depart_date) || null,
           returnDate: text(payload.return_date) || null,
@@ -318,10 +325,10 @@ export function mapBotRecords(records: BotApiRecord[], currentEmployees: Employe
     return {
       id: `${record.entity}-${record.external_id}`,
       requestId,
-      actor: nameByWa.get(actorPhone) ?? (actorPhone || 'Tidak tersedia'),
+      actor: text(audit.actor_name) || nameByWa.get(actorPhone) || (actorPhone || 'Tidak tersedia'),
       action: text(audit.action, 'Aktivitas bot'),
       date: text(audit.ts),
-      channel: 'WhatsApp',
+      channel: text(audit.channel, 'Telegram'),
     };
   });
   return { requests, employees: botEmployees, audit: audits };

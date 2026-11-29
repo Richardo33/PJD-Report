@@ -47,6 +47,7 @@ export type BotReceiptDetails = {
   tripId?: string | null;
 };
 export type BotTripDetails = {
+  destination?: string | null;
   tripStatus?: string | null;
   departDate?: string | null;
   returnDate?: string | null;

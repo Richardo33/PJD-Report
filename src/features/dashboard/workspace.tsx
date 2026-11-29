@@ -306,10 +306,10 @@ export function Workspace({
       } else {
         const fileWarningCount = Array.isArray(data?.fileWarnings) ? data.fileWarnings.length : 0;
         setToast(fileWarningCount
-          ? `${data?.hasMore ? 'Batch data tersimpan.' : 'Data bot berhasil disimpan.'} ${fileWarningCount} file belum dapat disalin ke Supabase; tautan cadangan ditampilkan bila tersedia.${data?.hasMore ? ' Klik Sinkronkan bot lagi untuk melanjutkan batch.' : ''}`
+          ? `Data berhasil diperbarui. ${fileWarningCount} lampiran belum tersedia dan tautan cadangan ditampilkan bila ada.${data?.hasMore ? ' Pilih Sinkronkan bot lagi untuk memuat data lainnya.' : ''}`
           : data?.hasMore
-            ? 'Batch tersimpan. Klik Sinkronkan bot lagi untuk melanjutkan data berikutnya.'
-            : 'Data bot berhasil disimpan dan digabungkan dengan data seeder.');
+            ? 'Data berhasil diperbarui sebagian. Pilih Sinkronkan bot lagi untuk memuat data lainnya.'
+            : 'Data berhasil diperbarui.');
         setDataVersion((version) => version + 1);
       }
     } catch {
@@ -589,7 +589,6 @@ export function Workspace({
                 />
                 <RequestTable
                   requests={monthRequests}
-                  compact
                   onSelect={openRequestDetail}
                   onViewAll={() => navigate('reimburse')}
                 />

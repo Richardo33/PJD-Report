@@ -182,6 +182,59 @@ Deno.serve(async (request) => {
       ? detail.trim()
       : `API bot merespons HTTP ${response.status} tanpa rincian. Periksa log Edge Function bot-data-write dan pastikan versi Edge Function serta Web API bot terbaru sudah terpasang.`;
     const code = nestedError?.code ?? errorBody.code;
+    if (operation === 'employee.delete' && code === 'user_has_references') {
+      return json({
+        error: 'Karyawan masih memiliki pengajuan PJD atau reimburse yang menunggu proses. Hubungi Finance untuk menyelesaikannya sebelum penghapusan.',
+        code,
+      }, response.status);
+    }
+    const botUserMissing = response.status === 404 &&
+      (code === 'not_found' || (typeof detail === 'string' && /user .*tidak ditemukan/i.test(detail)));
+    if (botUserMissing && (operation === 'employee.update' || operation === 'employee.delete')) {
+      const targetWa = normalizeBotPhone(body.wa_number);
+      if (!targetWa) return json({ error: 'Nomor WhatsApp karyawan tidak valid.' }, 400);
+      const { data: localEmployee, error: localLookupError } = await service
+        .from('employees').select('id,wa_number,active').eq('wa_number', targetWa).maybeSingle();
+      if (localLookupError) return json({ error: 'Karyawan tidak ditemukan di bot dan data Supabase belum dapat diperiksa.' }, 502);
+      if (!localEmployee?.active) return json({ error: message, ...(typeof code === 'string' ? { code } : {}) }, response.status);
+
+      if (operation === 'employee.update') {
+        const newWa = nextEmployeeWa || targetWa;
+        if (newWa !== targetWa) {
+          const [{ data: numberOwner, error: ownerError }, { data: registrationConflict, error: registrationError }] = await Promise.all([
+            service.from('employees').select('id').eq('wa_number', newWa).maybeSingle(),
+            service.from('registration_requests').select('auth_user_id').eq('wa_number', newWa).limit(1),
+          ]);
+          if (ownerError || registrationError) return json({ error: 'Nomor WhatsApp baru belum dapat diverifikasi.' }, 502);
+          if ((numberOwner && numberOwner.id !== localEmployee.id) || registrationConflict?.length) {
+            return json({ error: 'Nomor WhatsApp baru sudah terdaftar pada karyawan atau permintaan akun lain.' }, 409);
+          }
+        }
+        const { error: localUpdateError } = await service.from('employees').update({
+          name: text(body.name), position: text(body.position), role: text(body.role), wa_number: newWa,
+        }).eq('id', localEmployee.id).eq('active', true);
+        if (localUpdateError) return json({ error: 'Data tidak dapat diperbarui di Supabase.' }, 502);
+        const { error: staleMirrorError } = await service.from('bot_api_records')
+          .delete().eq('entity', 'user').eq('external_id', targetWa);
+        return json({ ok: true, operation, data: { source: 'supabase', wa_number: newWa },
+          ...(staleMirrorError ? { warning: 'Data Supabase tersimpan, tetapi mirror lama belum dibersihkan.' } : {}) });
+      }
+
+      const { data: linkedProfile, error: profileLookupError } = await service
+        .from('profiles').select('auth_user_id').eq('employee_id', localEmployee.id).limit(1).maybeSingle();
+      if (profileLookupError) return json({ error: 'Tautan akun karyawan belum dapat diperiksa.' }, 502);
+      if (linkedProfile) return json({ error: 'Karyawan ini terhubung ke akun web. Hapus akun melalui Manajemen admin agar akses pendaftar tidak terputus.' }, 409);
+      const { data: deactivated, error: deactivateError } = await service.from('employees')
+        .update({ active: false }).eq('id', localEmployee.id).eq('active', true).select('id').maybeSingle();
+      if (deactivateError || !deactivated) return json({ error: 'Karyawan Supabase tidak dapat dinonaktifkan.' }, 502);
+      const { error: eventError } = await service.from('employee_events').insert({
+        employee_id: localEmployee.id, actor_id: profile.employee_id, action: 'deactivated',
+      });
+      const { error: staleMirrorError } = await service.from('bot_api_records')
+        .delete().eq('entity', 'user').eq('external_id', targetWa);
+      return json({ ok: true, operation, data: { source: 'supabase', wa_number: targetWa, active: false },
+        ...((eventError || staleMirrorError) ? { warning: 'Karyawan dinonaktifkan, tetapi catatan mirror/audit perlu diperiksa.' } : {}) });
+    }
     return json({ error: message, ...(typeof code === 'string' ? { code } : {}) }, response.status);
   }
   if (operation === 'employee.update' && nextEmployeeWa) {

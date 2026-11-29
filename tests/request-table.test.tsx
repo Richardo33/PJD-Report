@@ -47,4 +47,17 @@ describe('urutan tabel pengajuan', () => {
     fireEvent.click(screen.getByRole('row', { name: /PJD-ROW/ }));
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'PJD-ROW' }));
   });
+
+  it('menampilkan tujuan pada subteks pengaju untuk PJD, bukan departemen', () => {
+    render(
+      <RequestTable
+        requests={[{ ...request('PJD-TUJUAN', '2026-11-26 15:30:00', 100000), botTrip: { destination: 'Ke Mentawai' } }]}
+        kind="PJD"
+        onSelect={() => undefined}
+      />,
+    );
+
+    expect(screen.getByText('Ke Mentawai')).toBeInTheDocument();
+    expect(screen.queryByText('Finance')).not.toBeInTheDocument();
+  });
 });

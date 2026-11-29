@@ -58,7 +58,7 @@ export function EmployeeDirectory({
         return;
       }
       setAddOpen(false);
-      notify('Karyawan ditambahkan di database bot. Supabase sedang disinkronkan.');
+      notify('Karyawan berhasil ditambahkan.');
       onChanged();
     } catch {
       setError('Tidak dapat menghubungi Supabase. Silakan coba lagi.');
@@ -89,7 +89,14 @@ export function EmployeeDirectory({
       }
       setSelected(null);
       setProfileMode('view');
-      notify('Karyawan dihapus dari database bot.');
+      const purged = result?.data?.purged;
+      const draftsWerePurged = purged && typeof purged === 'object'
+        && Object.values(purged).some((count) => typeof count === 'number' && count > 0);
+      notify(result?.data?.source === 'supabase'
+        ? 'Karyawan berhasil dinonaktifkan. Riwayat tetap tersimpan.'
+        : draftsWerePurged
+        ? 'Karyawan dan draf yang belum diajukan berhasil dihapus.'
+        : 'Karyawan berhasil dihapus.');
       onChanged();
     } catch {
       setError('Tidak dapat menghubungi Supabase. Silakan coba lagi.');
@@ -130,8 +137,8 @@ export function EmployeeDirectory({
       setSelected({ ...selected, name, position, role, golongan, whatsapp });
       setProfileMode('view');
       notify(whatsapp === selected.whatsapp
-        ? 'Data karyawan diperbarui di database bot. Supabase sedang disinkronkan.'
-        : 'Nomor WhatsApp dan data karyawan diperbarui. Riwayat tetap terhubung ke identitas baru.');
+        ? 'Perubahan karyawan berhasil disimpan.'
+        : 'Data karyawan berhasil diperbarui. Riwayat tetap terhubung ke nomor baru.');
       onChanged();
     } catch {
       setError('Tidak dapat menghubungi Supabase. Silakan coba lagi.');
@@ -148,7 +155,7 @@ export function EmployeeDirectory({
             Data karyawan{' '}
             <span className="inline-count">{employees.length}</span>
           </h2>
-          <p>Master karyawan bot yang dicerminkan di Supabase.</p>
+          <p>Kelola informasi karyawan untuk perjalanan dinas dan reimburse.</p>
         </div>
         <Button
           variant="primary"
@@ -162,7 +169,7 @@ export function EmployeeDirectory({
         </Button>
       </div>
       <div className="employee-sync-note">
-        Database bot menjadi sumber utama. Perubahan disimpan melalui API bot, lalu disinkronkan kembali ke Supabase.
+        Pastikan informasi kontak dan peran karyawan selalu diperbarui.
       </div>
       {employees.length === 0 && (
         <EmptyState
@@ -210,7 +217,7 @@ export function EmployeeDirectory({
           }
         }}
         title="Tambah karyawan"
-        description="Tambahkan identitas ke data master bot. Data Supabase akan diperbarui melalui sinkronisasi."
+        description="Tambahkan informasi karyawan untuk digunakan pada perjalanan dinas dan reimburse."
       >
         <form onSubmit={register}>
           <label className="form-field">
@@ -265,7 +272,7 @@ export function EmployeeDirectory({
           }
         }}
         title="Profil karyawan"
-        description="Data master bot yang dicerminkan ke Supabase. Nomor WhatsApp menjadi identitas utama."
+        description="Informasi kontak dan peran karyawan."
       >
         {selected && (
           <>
@@ -299,9 +306,11 @@ export function EmployeeDirectory({
                   <input name="position" defaultValue={selected.position} maxLength={80} required />
                 </label>
                 <label className="form-field">Nomor WhatsApp<input name="whatsapp" type="tel" inputMode="tel" autoComplete="tel" defaultValue={selected.whatsapp} maxLength={24} required /></label>
-                <label className="form-field">Role bot<select name="role" defaultValue={selected.role}><option value="staff">Staff</option><option value="finance">Finance</option><option value="direktur">Direktur</option></select></label>
-                <label className="form-field">Golongan<select name="golongan" defaultValue={selected.golongan ?? ''}><option value="">Belum ditentukan</option><option>Staff</option><option>Manager</option><option>Direksi</option></select></label>
-                <p className="muted">Nomor baru harus belum dipakai karyawan lain. Riwayat perjalanan, reimburse, dan tautan Telegram akan mengikuti nomor baru.</p>
+                <label className="form-field">{selected.source === 'supabase' ? 'Role karyawan' : 'Role bot'}<select name="role" defaultValue={selected.role}><option value="staff">Staff</option><option value="finance">Finance</option><option value="direktur">Direktur</option></select></label>
+                {selected.source !== 'supabase' && <label className="form-field">Golongan<select name="golongan" defaultValue={selected.golongan ?? ''}><option value="">Belum ditentukan</option><option>Staff</option><option>Manager</option><option>Direksi</option></select></label>}
+                <p className="muted">{selected.source === 'supabase'
+                  ? 'Nomor WhatsApp baru tidak boleh digunakan karyawan atau pendaftar lain.'
+                  : 'Riwayat perjalanan, reimburse, dan tautan Telegram akan tetap terhubung setelah nomor diperbarui.'}</p>
                 <div className="dialog-actions">
                   <Button type="button" disabled={busy} onClick={() => { setProfileMode('view'); setError(''); }}>Batal</Button>
                   <Button type="submit" variant="primary" disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan perubahan'}</Button>
@@ -311,19 +320,20 @@ export function EmployeeDirectory({
             {profileMode === 'view' && (canEditProfile || (canDelete && selected.whatsapp !== currentEmployeeWhatsapp)) && (
               <div className="employee-profile-actions">
                 {canEditProfile && <Button disabled={busy} onClick={() => { setError(''); setProfileMode('edit'); }}>Edit data karyawan</Button>}
-                {canDelete && selected.whatsapp !== currentEmployeeWhatsapp && <Button variant="danger" disabled={busy} onClick={() => { setError(''); setProfileMode('delete'); }}>Hapus dari database bot</Button>}
+                {canDelete && selected.whatsapp !== currentEmployeeWhatsapp && <Button variant="danger" disabled={busy} onClick={() => { setError(''); setProfileMode('delete'); }}>{selected.source === 'supabase' ? 'Nonaktifkan karyawan' : 'Hapus karyawan'}</Button>}
               </div>
             )}
             {profileMode === 'delete' && canDelete && selected.whatsapp !== currentEmployeeWhatsapp && (
               <div className="employee-delete-confirm">
                 <p>
-                  Hapus {selected.name} dari master bot? Penghapusan bersifat permanen.
-                  Jika karyawan masih memiliki riwayat pengajuan atau tautan Telegram, API bot akan menolak penghapusan agar data tidak menjadi yatim.
+                  {selected.source === 'supabase'
+                    ? <>Nonaktifkan {selected.name}? Karyawan tidak akan muncul lagi dalam daftar aktif.</>
+                    : <>Hapus {selected.name}? Riwayat PJD/reimburse yang sudah diajukan tetap tersimpan. Draf yang belum diajukan akan ikut dihapus.</>}
                 </p>
                 <div className="dialog-actions">
                   <Button disabled={busy} onClick={() => { setProfileMode('view'); setError(''); }}>Batal</Button>
                   <Button variant="danger" disabled={busy} onClick={() => void deactivate()}>
-                    {busy ? 'Memproses…' : 'Ya, hapus karyawan'}
+                    {busy ? 'Memproses…' : selected.source === 'supabase' ? 'Ya, nonaktifkan' : 'Ya, hapus'}
                   </Button>
                 </div>
               </div>

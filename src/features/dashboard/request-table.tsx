@@ -17,14 +17,12 @@ export function RequestTable({
   kind = 'Semua',
   onSelect,
   onViewAll,
-  compact = false,
 }: {
   requests: FinanceRequest[];
   title?: string;
   kind?: string;
   onSelect: (r: FinanceRequest) => void;
   onViewAll?: () => void;
-  compact?: boolean;
 }) {
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -45,7 +43,7 @@ export function RequestTable({
   ).toSorted((a, b) =>
     (b.createdAt ?? b.date).localeCompare(a.createdAt ?? a.date) || b.id.localeCompare(a.id),
   );
-  const size = compact ? 5 : 6;
+  const size = 10;
   const pages = Math.max(1, Math.ceil(filtered.length / size));
   const current = Math.min(page, pages);
   const shown = filtered.slice((current - 1) * size, current * size);
@@ -170,7 +168,9 @@ export function RequestTable({
                     </span>
                     <span>
                       <strong>{r.name}</strong>
-                      <span className="cell-secondary">{r.department}</span>
+                      <span className="cell-secondary">
+                        {r.kind === 'PJD' ? r.botTrip?.destination || 'Tujuan belum tersedia' : r.department}
+                      </span>
                     </span>
                   </div>
                 </td>
