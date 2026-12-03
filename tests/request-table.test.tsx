@@ -60,4 +60,12 @@ describe('urutan tabel pengajuan', () => {
     expect(screen.getByText('Ke Mentawai')).toBeInTheDocument();
     expect(screen.queryByText('Finance')).not.toBeInTheDocument();
   });
+  it('menyediakan filter status Menunggu Finance dan tetap menampilkan status antrean secara spesifik', () => {
+    const financeRequest = { ...request('PJD-FINANCE', '2026-11-26 15:30:00', 100000), status: 'Menunggu Finance' as const, stage: 'Menunggu Finance · F-16' };
+    render(<RequestTable requests={[financeRequest]} kind="PJD" onSelect={() => undefined} />);
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter status' }), { target: { value: 'Menunggu Finance' } });
+    expect(screen.getByText('Menunggu Finance', { selector: '.badge' })).toBeInTheDocument();
+    expect(screen.getByText('Menunggu Finance · F-16')).toBeInTheDocument();
+  });
 });

@@ -38,6 +38,15 @@ describe('Finance demo behavior', () => {
     expect(canDecide(initialRequests[7])).toBe(false);
     expect(() => decideRequest(initialRequests[7], 'Disetujui', '')).toThrow();
   });
+  it('lets Finance acknowledge new F-16 requests but leaves old supervisor requests alone', () => {
+    const waitingFinance = { ...initialRequests[7], status: 'Menunggu Finance' as const, stage: 'Menunggu Finance · F-16' };
+    const acknowledged = decideRequest(waitingFinance, 'Disetujui', '');
+    expect(canDecide(waitingFinance)).toBe(true);
+    expect(acknowledged.status).toBe('Menunggu Direktur');
+    expect(acknowledged.stage).toBe('Menunggu Direktur · F-16');
+    expect(canDecide(initialRequests[7])).toBe(false);
+    expect(filterRequests([waitingFinance], '', 'Menunggu Finance', 'PJD')).toEqual([waitingFinance]);
+  });
   it('counts only actionable items per tab and caps notification badges at 99+', () => {
     expect(pendingCountForKind(initialRequests, 'Reimburse')).toBe(2);
     expect(pendingCountForKind(initialRequests, 'PJD')).toBe(1);

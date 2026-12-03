@@ -92,6 +92,10 @@ export function RequestTable({
             {[
               'Semua status',
               'Menunggu',
+              'Menunggu Finance',
+              'Menunggu Atasan',
+              'Menunggu Direktur',
+              'Menunggu Verifikasi',
               'Disetujui',
               'Ditolak',
               'Dibatalkan',

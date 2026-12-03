@@ -445,6 +445,7 @@ export function DetailPage({
                 <div><dt>Tanggal perjalanan</dt><dd>{request.botTrip.departDate || '—'} – {request.botTrip.returnDate || '—'}</dd></div>
                 <div><dt>Lama perjalanan</dt><dd>{request.botTrip.days ? `${request.botTrip.days} hari` : 'Belum tersedia'}</dd></div>
                 <div><dt>Pendamping</dt><dd>{request.botTrip.companion || 'Tidak ada'}</dd></div>
+                {request.botTrip.supervisorName && <div><dt>Atasan laporan F-17/F-18</dt><dd>{request.botTrip.supervisorName}</dd></div>}
                 <div><dt>Status pengajuan F-16</dt><dd>{request.botTrip.tripStatus || 'Belum tersedia'}</dd></div>
                 <div><dt>Status laporan F-17</dt><dd>{request.botTrip.reportStatus || 'Belum ada laporan'}</dd></div>
                 <div><dt>Diakui oleh (WA)</dt><dd>{request.botTrip.acknowledgedBy || 'Belum tersedia'}</dd></div>
@@ -486,7 +487,9 @@ export function DetailPage({
             <div className="confirmation">
               <p>
                 {action === 'Disetujui'
-                  ? `Setujui ${request.id} senilai ${rupiah(request.amount)}?`
+                  ? request.kind === 'PJD' && request.status === 'Menunggu Finance'
+                    ? `Konfirmasi bahwa Finance sudah mengetahui pengajuan ${request.id}?`
+                    : `Setujui ${request.id} senilai ${rupiah(request.amount)}?`
                   : `Tolak pengajuan ${request.id}?`}
               </p>
               {action === 'Ditolak' && (
@@ -545,7 +548,13 @@ export function DetailPage({
                     onClick={() => setAction('Disetujui')}
                   >
                     <Check size={16} />
-                    {request.kind === 'PJD' ? request.stage.toLocaleLowerCase('id').includes('f-16') ? 'Setujui F-16' : 'Verifikasi F-17' : 'Setujui'}
+                    {request.kind === 'PJD'
+                      ? request.status === 'Menunggu Finance'
+                        ? 'Ketahui'
+                        : request.stage.toLocaleLowerCase('id').includes('f-16')
+                          ? 'Setujui F-16'
+                          : 'Verifikasi F-17'
+                      : 'Setujui'}
                   </Button>
                 </>
               ))}

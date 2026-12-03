@@ -1,4 +1,4 @@
-import type { FinanceRequest, AuditEntry, UserProfile } from '@/types/finance';
+import type { FinanceRequest, AuditEntry, UserProfile, RequestStatus } from '@/types/finance';
 import type { Employee } from '@/types/finance';
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import { mapBotRecords, type BotApiRecord } from '@/lib/bot-api';
@@ -33,6 +33,7 @@ type Snapshot = {
   user: UserProfile;
   employeeManagementReady: boolean;
   evidenceUnavailable: boolean;
+  waitingFinanceCount: number | null;
 };
 
 const PAGE_SIZE = 1000;
@@ -79,6 +80,9 @@ export function toRequest(
         ? `${trip.report_status} · F-17`
         : `${trip.status} · F-16`;
   const status = trip.report_status ?? trip.status;
+  const requestStatus = (['Menunggu Finance', 'Menunggu Atasan', 'Menunggu Direktur', 'Menunggu Verifikasi', 'Disetujui', 'Ditolak', 'Dibatalkan'].includes(status)
+    ? status
+    : 'Menunggu') as RequestStatus;
   return {
     id: trip.external_id,
     name: employee.name,
@@ -97,14 +101,7 @@ export function toRequest(
       day: '2-digit',
     }).format(new Date(trip.created_at)),
     createdAt: trip.created_at,
-    status:
-      status === 'Disetujui'
-        ? 'Disetujui'
-        : status === 'Dibatalkan'
-          ? 'Dibatalkan'
-          : status === 'Ditolak'
-            ? 'Ditolak'
-            : 'Menunggu',
+    status: requestStatus,
     kind: 'PJD',
     stage,
     source: trip.external_id.startsWith('DEMO-') ? 'seed' : 'supabase',
@@ -155,7 +152,7 @@ export async function loadDashboard(client: SupabaseClient): Promise<Snapshot> {
       .range(from, to)),
     readAllPages((from, to) => client
       .from('bot_api_records')
-      .select('entity,external_id,payload')
+      .select('entity,external_id,payload,source_updated_at')
       .order('entity', { ascending: true })
       .order('external_id', { ascending: true })
       .range(from, to)),
@@ -253,6 +250,7 @@ export async function loadDashboard(client: SupabaseClient): Promise<Snapshot> {
   return {
     employeeManagementReady,
     evidenceUnavailable: false,
+    waitingFinanceCount: botData.waitingFinanceCount,
     requests: [...requestsById.values()].toSorted((a, b) => b.date.localeCompare(a.date)),
     employees: botData.employees,
     audit: combinedAudit,

@@ -509,9 +509,25 @@ Deno.serve(async (request) => {
     await syncPage('receipts');
     await syncPage('trips');
     await syncPage('users');
+    const waitingFinanceResponse = await botGet('/trips', new URLSearchParams({
+      status: 'Menunggu Finance', page: '1', limit: '1',
+    }));
+    const waitingFinanceBody = waitingFinanceResponse && typeof waitingFinanceResponse === 'object'
+      ? waitingFinanceResponse as JsonRecord
+      : {};
+    const waitingFinanceMeta = waitingFinanceBody.meta && typeof waitingFinanceBody.meta === 'object'
+      ? waitingFinanceBody.meta as JsonRecord
+      : {};
+    const waitingFinanceTotal = waitingFinanceMeta.total;
+    if (typeof waitingFinanceTotal !== 'number' || !Number.isSafeInteger(waitingFinanceTotal) || waitingFinanceTotal < 0) {
+      throw new Error('API bot tidak mengembalikan jumlah antrean Menunggu Finance.');
+    }
     const summaryResponse = await botGet('/summary', new URLSearchParams({ month }));
     const summary = objectFrom(summaryResponse);
     if (!summary) throw new Error('Format respons ringkasan tidak valid.');
+    const waitingSummary = summary.trips_waiting && typeof summary.trips_waiting === 'object'
+      && !Array.isArray(summary.trips_waiting) ? summary.trips_waiting as JsonRecord : {};
+    summary.trips_waiting = { ...waitingSummary, finance: waitingFinanceTotal };
     const { error: summaryError } = await service.from('bot_api_records').upsert({
       entity: 'summary', external_id: month, payload: summary,
       source_updated_at: new Date().toISOString(),

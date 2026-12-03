@@ -48,11 +48,20 @@ describe('integrasi data Supabase', () => {
     );
     expect(request).toMatchObject({
       amount: 1300000,
-      status: 'Menunggu',
+      status: 'Menunggu Verifikasi',
       stage: 'Verifikasi laporan F-17',
       department: 'Teknisi',
       paid: undefined,
     });
+  });
+  it('mempertahankan status Menunggu Finance dan status lama Menunggu Atasan', () => {
+    const base = {
+      id: 'trip-1', external_id: 'PJD-001', employee_id: 'employee-1', agenda: 'Kunjungan', destination: 'Bandung',
+      report_status: null, created_at: '2026-11-18T02:00:00Z', trip_budget_items: [], trip_evidence: [],
+    };
+    const employee = { id: 'employee-1', name: 'Contoh', department: null, position: 'Teknisi', wa_number: '628000000000', role: 'staff', active: true };
+    expect(toRequest({ ...base, status: 'Menunggu Finance' }, employee, []).status).toBe('Menunggu Finance');
+    expect(toRequest({ ...base, status: 'Menunggu Atasan' }, employee, []).status).toBe('Menunggu Atasan');
   });
   it('menolak pembacaan data bila tidak ada pengguna terautentikasi', async () => {
     const from = vi.fn();
@@ -170,7 +179,7 @@ describe('integrasi data Supabase', () => {
     expect(result.requests.find((request) => request.id === 'PJD-001')?.amount).toBe(500000);
     expect(result.requests).toHaveLength(2);
     expect(result.requests.find((request) => request.id === 'PJD-2026-11-0042')).toMatchObject({
-      name: 'Nama dari Bot',
+      name: 'Nama berbeda',
       amount: 750000,
       stage: 'Verifikasi laporan F-17',
       source: 'bot',

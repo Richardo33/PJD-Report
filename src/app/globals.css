@@ -1067,7 +1067,11 @@ tbody tr:hover {
   font-size: 12px;
   white-space: nowrap;
 }
-.badge-menunggu {
+.badge-menunggu,
+.badge-menunggu-finance,
+.badge-menunggu-atasan,
+.badge-menunggu-direktur,
+.badge-menunggu-verifikasi {
   background: #fff8e9;
   color: #976611;
 }
@@ -3620,7 +3624,11 @@ html[data-theme='dark'] {
   border-color: #304969;
   color: #b7d7ff;
 }
-[data-theme='dark'] .badge-menunggu {
+[data-theme='dark'] .badge-menunggu,
+[data-theme='dark'] .badge-menunggu-finance,
+[data-theme='dark'] .badge-menunggu-atasan,
+[data-theme='dark'] .badge-menunggu-direktur,
+[data-theme='dark'] .badge-menunggu-verifikasi {
   background: #3d311d;
   color: #f6cf78;
 }

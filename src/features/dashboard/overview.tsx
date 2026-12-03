@@ -8,7 +8,7 @@ import {
   BriefcaseBusiness,
 } from 'lucide-react';
 import { Button } from '@/components/ui';
-import { rupiah } from '@/lib/finance';
+import { isPendingStatus, rupiah } from '@/lib/finance';
 import type { FinanceRequest, Section } from '@/types/finance';
 export function Overview({
   requests,
@@ -26,7 +26,7 @@ export function Overview({
   const monthRequests = requests.filter((r) => r.date.startsWith(month));
   const total = monthRequests.reduce((s, r) => s + r.amount, 0);
   const chartMax = Math.max(1, ...monthRequests.map((r) => r.amount), total);
-  const pending = monthRequests.filter((r) => r.status === 'Menunggu');
+  const pending = monthRequests.filter((r) => isPendingStatus(r.status));
   const approved = monthRequests.filter((r) => r.status === 'Disetujui');
   return (
     <>

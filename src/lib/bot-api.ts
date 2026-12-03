@@ -4,6 +4,7 @@ export type BotApiRecord = {
   entity: string;
   external_id: string;
   payload: Record<string, unknown>;
+  source_updated_at?: string | null;
 };
 
 type BotItem = { name?: string; category?: string; amount?: number; qty?: number; price?: number };
@@ -22,6 +23,7 @@ function initials(name: string) {
 }
 function status(value: unknown): FinanceRequest['status'] {
   if (value === 'Disetujui' || value === 'Ditolak' || value === 'Dibatalkan') return value;
+  if (value === 'Menunggu Finance' || value === 'Menunggu Atasan' || value === 'Menunggu Direktur' || value === 'Menunggu Verifikasi') return value;
   return 'Menunggu';
 }
 function requestDate(payload: Record<string, unknown>, fallback: string) {
@@ -119,7 +121,7 @@ export function mapBotRecords(records: BotApiRecord[], currentEmployees: Employe
       url: text(document.storage_url) || text(document.drive_url) || null,
       driveUrl: text(document.drive_url) || null,
       mirrorError: text(document.mirror_error) || null,
-      acknowledgedBy: actorName(text(document.acknowledged_by) || text(document.acknowledger) || '') ,
+      acknowledgedBy: actorName(text(document.acknowledged_by) || ''),
       acknowledgedAt: text(document.ack_at) || null,
       approvedBy: actorName(text(document.approved_by) || '') ,
       approvedAt: text(document.approved_at) || text(document.decided_at) || null,
@@ -275,9 +277,10 @@ export function mapBotRecords(records: BotApiRecord[], currentEmployees: Employe
           returnDate: text(payload.return_date) || null,
           days: typeof payload.days === 'number' ? payload.days : null,
           companion: text(payload.companion) || null,
+          supervisorName: actorName(text(payload.acknowledger) || ''),
           reportStatus: reportStatus || null,
           rejectReason: text(payload.reject_reason) || null,
-          acknowledgedBy: text(payload.acknowledged_by) || text(payload.acknowledger) || null,
+          acknowledgedBy: actorName(text(payload.acknowledged_by) || ''),
           approvedBy: isApproved(tripStatus) ? actorName(f16ActorPhone) : null,
           approvedAt: isApproved(tripStatus) ? text(f16Audit?.ts) || text(payload.decided_at) || null : null,
           rejectedBy: isRejected(tripStatus) ? actorName(text(f16Audit?.actor) || text(payload.approved_by)) : null,
@@ -331,5 +334,15 @@ export function mapBotRecords(records: BotApiRecord[], currentEmployees: Employe
       channel: text(audit.channel, 'Telegram'),
     };
   });
-  return { requests, employees: botEmployees, audit: audits };
+  const latestSummary = records
+    .filter((record) => record.entity === 'summary')
+    .toSorted((a, b) => text(a.source_updated_at).localeCompare(text(b.source_updated_at)))
+    .at(-1);
+  const waiting = latestSummary?.payload.trips_waiting;
+  const waitingFinanceCount = waiting && typeof waiting === 'object' && !Array.isArray(waiting)
+    && Number.isSafeInteger((waiting as Record<string, unknown>).finance)
+    && Number((waiting as Record<string, unknown>).finance) >= 0
+    ? Number((waiting as Record<string, unknown>).finance)
+    : null;
+  return { requests, employees: botEmployees, audit: audits, waitingFinanceCount };
 }

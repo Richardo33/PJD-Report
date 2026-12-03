@@ -6,7 +6,15 @@ export type Section =
   | 'users'
   | 'audit'
   | 'admin';
-export type RequestStatus = 'Menunggu' | 'Disetujui' | 'Ditolak' | 'Dibatalkan';
+export type RequestStatus =
+  | 'Menunggu'
+  | 'Menunggu Finance'
+  | 'Menunggu Atasan'
+  | 'Menunggu Direktur'
+  | 'Menunggu Verifikasi'
+  | 'Disetujui'
+  | 'Ditolak'
+  | 'Dibatalkan';
 export interface EvidenceFile {
   name: string;
   url: string;
@@ -53,6 +61,7 @@ export type BotTripDetails = {
   returnDate?: string | null;
   days?: number | null;
   companion?: string | null;
+  supervisorName?: string | null;
   reportStatus?: string | null;
   rejectReason?: string | null;
   acknowledgedBy?: string | null;

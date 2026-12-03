@@ -18,8 +18,9 @@ export function Button({
   );
 }
 export function Badge({ status }: { status: RequestStatus }) {
+  const statusClass = status.toLocaleLowerCase('id').replace(/\s+/g, '-');
   return (
-    <span className={`badge badge-${status.toLowerCase()}`}>
+    <span className={`badge badge-${statusClass}`}>
       <Circle size={6} fill="currentColor" />
       {status}
     </span>

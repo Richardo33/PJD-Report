@@ -37,4 +37,21 @@ describe('arsip bot', () => {
     }];
     expect(mapBotRecords(records, [], '2026-11-29').audit[0].channel).toBe('WhatsApp');
   });
+  it('preserves Finance F-16 status and uses acknowledged_by instead of the selected supervisor', () => {
+    const mapped = mapBotRecords([{
+      entity: 'trip', external_id: 'PJD-2026-12-0001', payload: {
+        wa_number: '628111111111', name: 'Pengaju', status: 'Menunggu Finance', acknowledger: '628222222222',
+        acknowledged_by: '628333333333', created_at: '2026-12-03 09:00:00', total_budget: 100000, items: [],
+      },
+    }, {
+      entity: 'summary', external_id: '2026-12', source_updated_at: '2026-12-03T02:00:00Z',
+      payload: { trips_waiting: { atasan: 1, direktur: 2, finance: 3 } },
+    }], [], '2026-12-03');
+    expect(mapped.requests[0]).toMatchObject({
+      status: 'Menunggu Finance',
+      stage: 'Menunggu Finance · F-16',
+      botTrip: { acknowledgedBy: '628333333333', supervisorName: '628222222222' },
+    });
+    expect(mapped.waitingFinanceCount).toBe(3);
+  });
 });

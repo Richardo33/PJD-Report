@@ -28,12 +28,16 @@ export function filterRequests(
       `${r.id} ${r.name} ${r.title}`.toLocaleLowerCase('id').includes(term),
   );
 }
+export function isPendingStatus(status: RequestStatus) {
+  return status === 'Menunggu' || status.startsWith('Menunggu ');
+}
 export function canDecide(request: FinanceRequest) {
+  if (request.kind === 'Reimburse') return request.status === 'Menunggu';
+  const stage = request.stage.toLocaleLowerCase('id');
   return (
-    request.status === 'Menunggu' &&
-    (request.kind === 'Reimburse' ||
-      (request.stage.toLocaleLowerCase('id').includes('f-16') && request.stage.toLocaleLowerCase('id').includes('finance')) ||
-      request.stage === 'Verifikasi laporan F-17')
+    (request.status === 'Menunggu Finance' && stage.includes('f-16')) ||
+    (request.status === 'Menunggu Verifikasi' && request.stage === 'Verifikasi laporan F-17') ||
+    (request.status === 'Menunggu' && request.stage === 'Verifikasi laporan F-17')
   );
 }
 export function pendingCountForKind(
@@ -58,13 +62,16 @@ export function decideRequest(
     throw new Error('Keputusan tidak valid.');
   return {
     ...request,
-    status,
-    stage:
-      status === 'Ditolak'
-        ? reason.trim()
-        : request.kind === 'PJD'
-          ? 'Menunggu atasan · F-17'
-          : 'Selesai ditinjau',
+    status: status === 'Disetujui' && request.kind === 'PJD' && request.status === 'Menunggu Finance'
+      ? 'Menunggu Direktur'
+      : status,
+    stage: status === 'Ditolak'
+      ? reason.trim()
+      : request.kind === 'PJD'
+        ? request.status === 'Menunggu Finance' && status === 'Disetujui'
+          ? 'Menunggu Direktur · F-16'
+          : 'Menunggu atasan · F-17'
+        : 'Selesai ditinjau',
   };
 }
 export async function downloadReport(
@@ -141,11 +148,11 @@ export function buildReportSheets(
     summaryRows.push([label, { value: count, align: 'center' }, reportAmount(amount), note]);
   };
   summaryCategory('Reimburse – disetujui, belum lunas', reimburse.filter((r) => r.status === 'Disetujui' && r.paid !== true), 'Kewajiban pembayaran perusahaan');
-  summaryCategory('Reimburse – menunggu keputusan', reimburse.filter((r) => r.status === 'Menunggu'), 'Menunggu proses Finance');
+  summaryCategory('Reimburse – menunggu keputusan', reimburse.filter((r) => isPendingStatus(r.status)), 'Menunggu proses Finance');
   summaryCategory('Reimburse – ditolak atau dibatalkan', reimburse.filter((r) => r.status === 'Ditolak' || r.status === 'Dibatalkan'), 'Tidak masuk kewajiban pembayaran');
   summaryCategory('Reimburse – sudah dibayar', reimburse.filter((r) => r.status === 'Disetujui' && r.paid === true), 'Pembayaran selesai');
   summaryCategory('PJD – disetujui', pjd.filter((r) => r.status === 'Disetujui'), 'Total anggaran');
-  summaryCategory('PJD – menunggu keputusan', pjd.filter((r) => r.status === 'Menunggu'), 'Total anggaran');
+  summaryCategory('PJD – menunggu keputusan', pjd.filter((r) => isPendingStatus(r.status)), 'Total anggaran');
   summaryCategory('PJD – ditolak', pjd.filter((r) => r.status === 'Ditolak'), 'Tidak masuk total disetujui');
   summaryCategory('PJD – dibatalkan', pjd.filter((r) => r.status === 'Dibatalkan'), 'Tidak masuk total disetujui');
   if (demoRequests.length) summaryCategory('Data DEMO (dikecualikan)', demoRequests, 'Data contoh; dirinci di sheet Data Demo');
@@ -157,7 +164,7 @@ export function buildReportSheets(
     request.status === 'Dibatalkan' ? 'Tidak masuk total rekap' : request.status === 'Ditolak' ? 'Tidak masuk total disetujui' : '',
   ]);
   const pjdApproved = pjd.filter((r) => r.status === 'Disetujui').reduce((sum, r) => sum + r.amount, 0);
-  const pjdPending = pjd.filter((r) => r.status === 'Menunggu').reduce((sum, r) => sum + r.amount, 0);
+  const pjdPending = pjd.filter((r) => isPendingStatus(r.status)).reduce((sum, r) => sum + r.amount, 0);
   const pjdRowsWithTotals: (string | number | object | null)[][] = [pjdHeader, ...pjdRows, [null, null, null, null, null, null, null], [null, null, null, { value: 'Total disetujui:', fontWeight: 'bold' }, { ...reportAmount(pjdApproved), fontWeight: 'bold' }], [null, null, null, { value: 'Total menunggu:', fontWeight: 'bold' }, { ...reportAmount(pjdPending), fontWeight: 'bold' }]];
 
   const reimburseHeader = ['No', 'ID', 'Tanggal', 'Pengaju', 'Nominal', 'Status Persetujuan', 'Status Pembayaran', 'Keterangan'].map(reportHeader);

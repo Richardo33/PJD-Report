@@ -64,6 +64,7 @@ export function Workspace({
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [pendingAdminCount, setPendingAdminCount] = useState(0);
+  const [waitingFinanceCount, setWaitingFinanceCount] = useState<number | null>(null);
   const [month, setMonth] = useState(currentMonth);
   const [dataReady, setDataReady] = useState(false);
   const [authReady, setAuthReady] = useState(!supabaseConfigured);
@@ -109,6 +110,7 @@ export function Workspace({
           setAudit([]);
           setCurrentUser(null);
           setPendingAdminCount(0);
+          setWaitingFinanceCount(null);
           setSelected(null);
           setDataReady(false);
           setAuthenticated(false);
@@ -135,6 +137,7 @@ export function Workspace({
         setAudit(result.audit);
         setCurrentUser(result.user);
         setPendingAdminCount(adminRequestsCount);
+        setWaitingFinanceCount(result.waitingFinanceCount);
         setDataReady(true);
         if (result.user.accountRole !== 'super_admin') {
           if (location.pathname === '/admin') {
@@ -178,6 +181,7 @@ export function Workspace({
         setAudit([]);
         setCurrentUser(null);
         setPendingAdminCount(0);
+        setWaitingFinanceCount(null);
         setSelected(null);
         setDataReady(false);
         setAuthenticated(false);
@@ -318,12 +322,12 @@ export function Workspace({
       setSyncingBot(false);
     }
   }
-  async function writeBot(operation: string, payload: Record<string, unknown>) {
+  async function writeBot(operation: string, payload: Record<string, unknown>, successMessage?: string) {
     if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
     const { data, error } = await supabase.functions.invoke('bot-data-write', { body: { operation, ...payload } });
     if (error || data?.error) throw new Error(data?.error ?? await getFunctionErrorMessage(error));
     if (data?.warning) setToast(String(data.warning));
-    else setToast('Perubahan berhasil dikirim ke bot. Menyinkronkan data terbaru...');
+    else setToast(successMessage ?? 'Perubahan berhasil dikirim ke bot. Menyinkronkan data terbaru...');
     setDataVersion((version) => version + 1);
   }
   async function decideRequest(request: FinanceRequest, status: RequestStatus, reason: string) {
@@ -336,7 +340,10 @@ export function Workspace({
     }
     const stage = request.stage.toLocaleLowerCase('id');
     const scope = stage.includes('f-18') ? 'hasil' : stage.includes('f-17') ? 'laporan' : 'pengajuan';
-    await writeBot('pjd.decision', { id: request.id, scope, action, reason });
+    const successMessage = request.kind === 'PJD' && request.status === 'Menunggu Finance' && action === 'approve'
+      ? 'Pengajuan sudah diketahui Finance dan diteruskan ke tahap berikutnya. Sinkronkan bot untuk melihat status terbaru.'
+      : undefined;
+    await writeBot('pjd.decision', { id: request.id, scope, action, reason }, successMessage);
   }
   async function recordPayment(request: FinanceRequest, kind: 'PENCAIRAN' | 'PELUNASAN', amount: number, note: string) {
     if (request.source !== 'bot' || request.kind !== 'PJD') throw new Error('Kasbon hanya tersedia untuk PJD dari bot.');
@@ -380,7 +387,9 @@ export function Workspace({
   const resolvedSection: Section = canAccess(user?.permissions, permissionForSection(section)) ? section : 'overview';
   const active = navigation.find((n) => n.id === resolvedSection)!;
   const pendingReimburseCount = pendingCountForKind(requests, 'Reimburse');
-  const pendingPjdCount = pendingCountForKind(requests, 'PJD');
+  const localFinanceWaitingCount = requests.filter((request) => request.kind === 'PJD' && request.status === 'Menunggu Finance' && canDecide(request)).length;
+  const otherPendingPjdCount = Math.max(0, pendingCountForKind(requests, 'PJD') - localFinanceWaitingCount);
+  const pendingPjdCount = otherPendingPjdCount + (waitingFinanceCount ?? localFinanceWaitingCount);
   const actionableFinanceCount = pendingReimburseCount + pendingPjdCount;
   const badgeCountForSection = (id: Section) => {
     if (id === 'reimburse') return pendingReimburseCount;
@@ -565,7 +574,7 @@ export function Workspace({
               onPayment={recordPayment}
               onReceiptPaid={markReceiptPaid}
               canReview={selected.kind === 'PJD'
-                ? canAccess(user?.permissions, 'pjd.review')
+                ? canAccess(user?.permissions, 'pjd.review') && (selected.status !== 'Menunggu Finance' || user?.accountRole === 'finance')
                 : canAccess(user?.permissions, 'reimburse.review')}
               canManagePjdSettlement={canAccess(user?.permissions, 'pjd.settlement')}
               canPayReceipt={canAccess(user?.permissions, 'reimburse.pay')}
